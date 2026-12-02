@@ -164,6 +164,11 @@ target_link_libraries(po33_transmit_tests PRIVATE po_stereo_wav po_capture)
 add_test(NAME po33_transmit_tests COMMAND po33_transmit_tests)
 set_tests_properties(po33_transmit_tests PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
 
+add_executable(stereo_wav_binary_tests tests/test_stereo_wav_binary.c)
+target_link_libraries(stereo_wav_binary_tests PRIVATE po_stereo_wav po_capture)
+add_test(NAME stereo_wav_binary_tests COMMAND stereo_wav_binary_tests)
+set_tests_properties(stereo_wav_binary_tests PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+
 add_executable(po33_edit_tests tests/test_po33_edit.c)
 target_link_libraries(po33_edit_tests PRIVATE po_capture po_stereo_wav po_file_io)
 add_test(NAME po33_edit_tests COMMAND po33_edit_tests)

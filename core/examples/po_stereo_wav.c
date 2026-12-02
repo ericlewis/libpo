@@ -27,6 +27,7 @@ static int write_stereo_wav(const char *path, const uint8_t *frame, size_t frame
   size_t total, count;
   FILE *fp = NULL;
   int fd = -1, ok = 0;
+  int flags = O_WRONLY | O_CREAT | O_EXCL;
   if (!path || po_stereo_modulator_init(&modulator, frame, frame_len, rate) != PO32_OK)
     return 0;
   total = po_stereo_modulator_remaining(&modulator);
@@ -44,7 +45,11 @@ static int write_stereo_wav(const char *path, const uint8_t *frame, size_t frame
   wav_le16(header + 34, 16);
   memcpy(header + 36, "data", 4);
   wav_le32(header + 40, (uint32_t)(total * 4u));
-  fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0666);
+  /* fdopen("wb") does not change a Windows descriptor opened in text mode. */
+#ifdef _WIN32
+  flags |= O_BINARY;
+#endif
+  fd = open(path, flags, 0666);
   if (fd < 0)
     return 0;
   fp = fdopen(fd, "wb");
