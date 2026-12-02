@@ -217,3 +217,20 @@ physical evidence covers specific PO-33 transfers and parameter comparisons;
 it does not establish acceptance of every edit or validate PO-133, PO-35/137
 or speech-preview fidelity. See [Backup formats](../docs/PO_FORMATS.md) for the
 tested scope and remaining uncertainties.
+
+## Extensible WAV channel order
+
+The hosted PCM readers return the original interleaved channel sequence.
+WAVE_FORMAT_EXTENSIBLE speaker masks do not reorder, downmix or route those
+samples. A two-channel backup still needs its two actual modem lanes; a
+speaker label cannot reconstruct one after a mono mix. Use the capture
+doctor/channel-order options to investigate lane order explicitly.
+
+The regression cases cover mono/stereo PCM16/24/32, 24 valid bits in a
+32-bit container and float32 with unspecified, front, rear/side and
+nonmatching speaker masks. Mask labels do not relax subtype GUID, precision,
+block-alignment, finite-sample or complete-frame checks. This raw-channel
+contract does not claim that every supplied speaker mask is a recommended
+speaker configuration. Windows also describes configurations where mask-bit
+count and channel count differ; see
+[WAVEFORMATEXTENSIBLE](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ksmedia/ns-ksmedia-waveformatextensible).
