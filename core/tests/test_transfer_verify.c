@@ -303,11 +303,17 @@ static void test_repeated_transfers_at_rate(uint32_t rate) {
       assert(po_frame_read_file("retry-first.wav", &a, &a_size));
       assert(po_frame_read_file("retry-second.wav", &b, &b_size));
       assert(a_size >= 44u && b_size >= 44u);
+      /* Each sender pads both ends with 250 ms. Drop the adjacent pads
+       * so the requested 100 ms is the entire gap between active regions. */
+      size_t pad = (size_t)(rate / 4u) * 4u;
+      assert(a_size >= 44u + pad && b_size >= 44u + pad);
+      a_size -= pad;
+      b_size -= pad;
       joined_size = a_size + gap + b_size - 44u;
       joined = calloc(joined_size, 1u);
       assert(joined != NULL);
       memcpy(joined, a, a_size);
-      memcpy(joined + a_size + gap, b + 44u, b_size - 44u);
+      memcpy(joined + a_size + gap, b + 44u + pad, b_size - 44u);
       verify_write_le32(joined + 4u, (uint32_t)(joined_size - 8u));
       verify_write_le32(joined + 40u, (uint32_t)(joined_size - 44u));
       verify_save("retry.wav", joined, joined_size);
