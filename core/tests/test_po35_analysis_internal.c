@@ -44,6 +44,47 @@ static void test_quiet_pitch_interpolation(void) {
     workspace.high[i] = .2 * sin(2 * PO_MATH_PI * 440 * i / 24000.0);
   frequency = pitch(&workspace, &periodicity);
   assert(fabs(frequency - 440) < 1.0);
+  /* Check every lag against a scalar sum, including the two peak neighbors. */
+  for (unsigned lag = 23; lag < 800; ++lag) {
+    double sum = 0.0, f = lag / 1024.0;
+    for (unsigned i = lag; i < 1024; ++i)
+      sum += workspace.filtered[i] * workspace.filtered[i - lag];
+    double scale = 0.4 + 0.995899140835 * po_math_exp2(-11.524889946 * f * f / PO_MATH_LN2);
+    assert(fabs(workspace.pitch_correlation[lag] - 1.4 * sum / scale) < 1e-12);
+  }
+}
+
+static void test_rolling_windows(void) {
+  /* Reconstruct the entire final window independently, including padding.
+   * Distinct samples expose an off-by-one shift or reuse of LPC scratch. */
+  float pcm[12001];
+  uint8_t records[6 * PO35_ANALYSIS_RECORD_BYTES];
+  double full[1672];
+  for (unsigned fps = 20; fps <= 80; fps += 20) {
+    size_t hop = 24000u / fps;
+    for (size_t count = 10 * hop - 1; count <= 10 * hop + 1; ++count) {
+      size_t bytes;
+      for (size_t i = 0; i < count; ++i)
+        pcm[i] = (float)((int)((i * 37) % 257) - 128) / 256.0f;
+      pcm[count - 1] = .875f;
+      memset(&workspace, 0xa5, sizeof(workspace));
+      po_status_t status = po35_analysis_encode_f32(&workspace, pcm, count, 48000, fps, records,
+                                                    sizeof(records), &bytes);
+      size_t frames = count > 10 * hop ? 6 : 5;
+      assert(status == PO_OK && bytes == frames * PO35_ANALYSIS_RECORD_BYTES);
+      int64_t center = (int64_t)((frames - 1) * hop + hop / 2);
+      for (int i = 0; i < 1672; ++i)
+        full[i] = native_sample(&workspace, pcm, count, 48000, center + i - 1072);
+      for (unsigned i = 0; i < 1024; ++i)
+        assert(fabs(workspace.high[i] - full[i + 372]) < 1e-12);
+      for (unsigned i = 0; i < 512; ++i) {
+        double low = 0.0;
+        for (unsigned k = 0; k < 49; ++k)
+          low += workspace.decimator[k] * full[3 * i + k];
+        assert(fabs(workspace.low[i] - low) < 1e-12);
+      }
+    }
+  }
 }
 
 static double reference_power(const uint8_t *bytes, unsigned order, double rate, double f0,
@@ -269,6 +310,7 @@ int main(void) {
   test_lar_quantization_bounds();
   test_gain_quantization();
   test_quiet_pitch_interpolation();
+  test_rolling_windows();
   test_power_model();
   test_target_covariance();
   test_coordinate_minimization();
