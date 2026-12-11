@@ -253,9 +253,11 @@ static void test_stereo_roundtrip(void) {
       for (size_t mask = 0; mask < sizeof(masks) / sizeof(masks[0]); ++mask) {
         FILE *fp = fopen(path, "r+b");
         assert(fp);
-        assert(fseek(fp, 40, SEEK_SET) == 0);
+        status = fseek(fp, 40, SEEK_SET);
+        assert(status == 0);
         put32(fp, masks[mask]);
-        assert(fclose(fp) == 0);
+        status = fclose(fp);
+        assert(status == 0);
         read = (po_capture_t){0};
         status = po_capture_read(path, &read);
         assert(status);

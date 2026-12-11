@@ -249,7 +249,8 @@ static void test_extensible_channel_order(void) {
             bytes[68 + channel * width + b] = (uint8_t)(word >> (8 * b));
         }
         save("extensible-layout.wav", bytes, size);
-        assert(po_audio_read("extensible-layout.wav", &audio));
+        int ok = po_audio_read("extensible-layout.wav", &audio);
+        assert(ok);
         assert(audio.channels == channels && audio.frames == 1 && audio.rate == 48000);
         assert(audio.samples[0] == 0.25f);
         if (channels == 2)

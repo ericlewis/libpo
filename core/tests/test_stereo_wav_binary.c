@@ -47,24 +47,28 @@ static void test_binary_wav(int family35, uint32_t rate) {
   assert(write_wav(path, frame, frame_size, rate));
   fp = fopen(path, "rb");
   assert(fp);
-  assert(fread(header, 1, sizeof(header), fp) == sizeof(header));
+  size_t read_size = fread(header, 1, sizeof(header), fp);
+  assert(read_size == sizeof(header));
   assert(!memcmp(header, "RIFF", 4) && !memcmp(header + 8, "WAVE", 4));
   while ((byte = fgetc(fp)) != EOF)
     has_lf |= byte == 0x0a;
-  assert(!ferror(fp) && has_lf);
+  int io_error = ferror(fp);
+  assert(!io_error && has_lf);
   file_size = ftell(fp);
   assert(file_size >= 44);
   /* Text-mode LF -> CRLF expansion makes physical size exceed both RIFF sizes. */
   assert((size_t)file_size == (size_t)test_wav_u32(header + 4) + 8);
   assert((size_t)file_size == (size_t)test_wav_u32(header + 40) + 44);
-  assert(fclose(fp) == 0);
+  int close_status = fclose(fp);
+  assert(close_status == 0);
   assert(po_capture_read(path, &capture));
   assert(capture.rate == rate);
   assert(po_capture_decode(&capture, PO_STEREO_CHANNEL_NORMAL, &decoded, &decoded_size));
   assert(decoded_size >= frame_size && !memcmp(decoded, frame, frame_size));
   free(capture.samples);
   free(decoded);
-  assert(remove(path) == 0);
+  int remove_status = remove(path);
+  assert(remove_status == 0);
 }
 
 int main(void) {
