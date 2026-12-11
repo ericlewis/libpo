@@ -145,15 +145,13 @@ static int d35_render(d35_collection_t *collection, po35_synth_bank_t bank, floa
     d35_slot_t *slot = collection->slots + i;
     size_t rendered = 0;
     double peak = 0.0;
-    if (!slot->seen)
+    if (!slot->seen || !slot->header.record_count)
       continue;
     if (po35_synth_samples_for_records(&synth, slot->header.record_count,
                                        slot->header.records_per_second,
                                        &slot->sample_count) != PO_OK ||
         slot->sample_count > SIZE_MAX / sizeof(float))
       return 0;
-    if (!slot->sample_count)
-      continue;
     slot->samples = (float *)malloc(slot->sample_count * sizeof(float));
     if (slot->samples == NULL ||
         po35_synth_render(&synth, slot->records, slot->record_bytes,
