@@ -41,3 +41,27 @@ jobs:
 
       - name: Build and test with sanitizers
         run: ./scripts/ci-verify.sh sanitize
+
+  windows-wav:
+    name: Windows stereo WAV output
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Set up MinGW tools
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+
+      - name: Build and test binary WAV output
+        shell: msys2 {0}
+        run: |
+          cmake -S . -B build-windows-wav -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-windows-wav --target stereo_wav_binary_tests
+          ctest --test-dir build-windows-wav -R '^stereo_wav_binary_tests$' --output-on-failure
