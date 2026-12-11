@@ -12,7 +12,8 @@ typedef struct po_audio {
 /* Read nonempty mono/stereo PCM16/24/32 or float32 WAV, including extensible
  * WAV, at 8000..192000 Hz. Samples must be finite; no clipping or normalization
  * is applied beyond integer PCM scaling. Output must be empty. Failure leaves
- * it empty; caller frees samples after success. */
+ * it empty; caller frees samples after success. Speaker-position metadata is
+ * not interpreted: returned channels retain their original interleaved order. */
 int po_audio_read(const char *path, po_audio_t *out);
 
 typedef struct po_capture {

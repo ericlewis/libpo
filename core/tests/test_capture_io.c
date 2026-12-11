@@ -212,6 +212,54 @@ static void test_reader_errors(void) {
   ok = po_capture_read("small.wav", &capture);
   assert(!ok && !capture.samples && !capture.frames && !capture.rate);
 }
+/* Speaker metadata must not reorder or mix the original stream channels. */
+static void test_extensible_channel_order(void) {
+  const uint32_t masks[] = {0u, 3u, 0x30u, 0x600u, 4u, 7u};
+  const unsigned widths[] = {16u, 24u, 32u, 32u, 32u};
+  const uint8_t guid[16] = {1, 0, 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71};
+  for (unsigned channels = 1; channels <= 2; ++channels) {
+    for (size_t variant = 0; variant < sizeof(widths) / sizeof(widths[0]); ++variant) {
+      unsigned bits = widths[variant], width = bits / 8;
+      size_t size = 68 + channels * width;
+      for (size_t m = 0; m < sizeof(masks) / sizeof(masks[0]); ++m) {
+        uint8_t bytes[76] = {0};
+        po_audio_t audio = {0};
+        memcpy(bytes, "RIFF", 4);
+        wav_le32(bytes + 4, (uint32_t)size - 8);
+        memcpy(bytes + 8, "WAVEfmt ", 8);
+        wav_le32(bytes + 16, 40);
+        wav_le16(bytes + 20, 0xfffe);
+        wav_le16(bytes + 22, (uint16_t)channels);
+        wav_le32(bytes + 24, 48000);
+        wav_le32(bytes + 28, 48000 * channels * width);
+        wav_le16(bytes + 32, (uint16_t)(channels * width));
+        wav_le16(bytes + 34, (uint16_t)bits);
+        wav_le16(bytes + 36, 22);
+        wav_le16(bytes + 38, (uint16_t)(variant == 3 ? 24 : bits));
+        wav_le32(bytes + 40, masks[m]);
+        memcpy(bytes + 44, guid, sizeof(guid));
+        if (variant == 4)
+          bytes[44] = 3; /* IEEE float32 */
+        memcpy(bytes + 60, "data", 4);
+        wav_le32(bytes + 64, channels * width);
+        for (unsigned channel = 0; channel < channels; ++channel) {
+          uint32_t word = variant == 4 ? (channel ? 0xbf000000u : 0x3e800000u)
+                                       : (channel ? 0u - (1u << (bits - 2)) : 1u << (bits - 3));
+          for (unsigned b = 0; b < width; ++b)
+            bytes[68 + channel * width + b] = (uint8_t)(word >> (8 * b));
+        }
+        save("extensible-layout.wav", bytes, size);
+        assert(po_audio_read("extensible-layout.wav", &audio));
+        assert(audio.channels == channels && audio.frames == 1 && audio.rate == 48000);
+        assert(audio.samples[0] == 0.25f);
+        if (channels == 2)
+          assert(audio.samples[1] == -0.5f);
+        free(audio.samples);
+      }
+    }
+  }
+}
+
 static void test_malformed_chunks(void) {
   uint8_t bytes[96], base[48];
   po_audio_t audio = {0};
@@ -844,6 +892,7 @@ int main(void) {
   assert(status == 0);
   test_reader_errors();
   test_malformed_chunks();
+  test_extensible_channel_order();
   test_roundtrip_and_decode_errors();
   test_writer_failures();
   test_writer_validation();
