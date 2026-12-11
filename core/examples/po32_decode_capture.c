@@ -182,7 +182,7 @@ static void write_reset_fields(FILE *fp, const po32_reset_packet_t *reset) {
   fprintf(fp, "instrument=%u\n", reset->instrument);
 }
 
-static void write_state_fields(FILE *fp, const po32_state_packet_t *state) {
+static void write_state_fields(FILE *fp, const po32_state_raw_t *state) {
   fprintf(fp, "tempo=%u\n", state->tempo);
   fprintf(fp, "swing_times_12=%u\n", state->swing_times_12);
   fprintf(fp, "pattern_count=%zu\n", state->pattern_count);
@@ -247,7 +247,7 @@ static void write_pattern_summary(FILE *fp, int packet_index,
   fputc('\n', fp);
 }
 
-static void write_state_summary(FILE *fp, int packet_index, const po32_state_packet_t *state) {
+static void write_state_summary(FILE *fp, int packet_index, const po32_state_raw_t *state) {
   if (fp == NULL) {
     return;
   }
@@ -314,9 +314,8 @@ static int dump_packet(const po32_packet_t *packet, void *user) {
       write_reset_fields(fp, &decoded);
     }
   } else if (packet->tag_code == PO32_TAG_STATE) {
-    po32_state_packet_t decoded;
-    if (po32_packet_decode(packet->tag_code, packet->payload, packet->payload_len, &decoded) ==
-        PO32_OK) {
+    po32_state_raw_t decoded;
+    if (po32_state_raw_decode(packet->payload, packet->payload_len, &decoded) == PO32_OK) {
       write_state_fields(fp, &decoded);
       write_state_summary(ctx->pattern_summary_fp, ctx->packet_index, &decoded);
     }

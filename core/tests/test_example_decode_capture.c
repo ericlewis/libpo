@@ -653,7 +653,7 @@ static void test_summary_helpers_direct(void) {
   po32_patch_packet_t patch;
   po32_knob_packet_t knob;
   po32_reset_packet_t reset;
-  po32_state_packet_t state;
+  po32_state_raw_t state;
   po32_pattern_packet_t pattern;
   FILE *fp;
 
@@ -748,6 +748,30 @@ static void forensics_read_text(const char *path, char *out, size_t capacity) {
   out[length] = '\0';
   status = fclose(file);
   assert(status == 0);
+}
+
+static void test_long_state_chain(void) {
+  po32_state_raw_t state = {.tempo = 123, .pattern_count = 22};
+  po32_packet_t packet = {.tag_code = PO32_TAG_STATE};
+  char text[512];
+  const char *chain = "pattern_numbers=1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,1,2,3,4,5,6\n";
+  for (size_t i = 0; i < state.pattern_count; ++i)
+    state.pattern_numbers[i] = (uint8_t)(1 + i % 16);
+  po32_status_t status =
+      po32_state_raw_encode(&state, packet.payload, sizeof(packet.payload), &packet.payload_len);
+  assert(status == PO32_OK);
+  int ok = ensure_directory("long-chain");
+  assert(ok);
+  FILE *summary = fopen("long-chain/pattern_summary.txt", "w");
+  assert(summary);
+  packet_dump_ctx_t ctx = {.output_dir = "long-chain", .pattern_summary_fp = summary};
+  int stopped = dump_packet(&packet, &ctx);
+  int closed = fclose(summary);
+  assert(!stopped && !closed);
+  forensics_read_text("long-chain/packet_01_state/packet.txt", text, sizeof(text));
+  assert(strstr(text, "pattern_count=22\n") && strstr(text, chain));
+  forensics_read_text("long-chain/pattern_summary.txt", text, sizeof(text));
+  assert(strstr(text, "tempo=123") && strstr(text, "pattern_count=22\n") && strstr(text, chain));
 }
 
 static int forensics_run_cli(int (*entry)(int, char **), int argc, char **argv, char *stdout_text,
@@ -1050,6 +1074,7 @@ int main(void) {
   test_decode_wav_extensible();
   test_decode_capture_main_paths();
   test_packet_dump_helpers();
+  test_long_state_chain();
   test_summary_helpers_direct();
   test_po_diff_record_fallbacks();
   test_capture_forensics_cli();

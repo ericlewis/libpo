@@ -89,7 +89,9 @@ does not establish hardware acceptance.
 The PO-32 decoder accepts PCM16/24/32 and IEEE float32 WAV, including extensible
 WAV, and averages its input channels to mono. Select the relevant input channel
 before decoding a multichannel recording if averaging would cancel or obscure
-the modem signal.
+the modem signal. The state report in `packet.txt` and `pattern_summary.txt`
+includes the full chain, including repeated patterns and chains longer than
+the legacy 16-entry packet type can hold.
 
 ### Stereo Capture Input
 
