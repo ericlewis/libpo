@@ -4,14 +4,39 @@
 #endif
 
 #include <assert.h>
+#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
-#define main po32_decode_capture_example_main
+/* Simulate a failed packet export after the output directory was created. */
+static const char *blocked_path;
+static int fail_close;
+static FILE *blocked_stream;
+static FILE *capture_fopen(const char *path, const char *mode) {
+  if (blocked_path && !strcmp(path, blocked_path)) {
+    if (!fail_close)
+      return NULL;
+    blocked_stream = fopen(path, mode);
+    return blocked_stream;
+  }
+  return fopen(path, mode);
+}
+static int capture_fclose(FILE *fp) {
+  if (fp != blocked_stream)
+    return fclose(fp);
+  blocked_stream = NULL;
+  fclose(fp);
+  return EOF;
+}
+#define fclose capture_fclose
+#define fopen  capture_fopen
+#define main   po32_decode_capture_example_main
 #include "../examples/po32_decode_capture.c"
+#undef fopen
+#undef fclose
 #undef main
 
 #define main po_inspect_example_main
@@ -133,22 +158,19 @@ static void test_decode_helpers(void) {
   assert(read_le16((const uint8_t *)"\x34\x12") == 0x1234u);
   assert(read_le32((const uint8_t *)"\x78\x56\x34\x12") == 0x12345678u);
 
-  assert(ensure_directory("decode_capture_dir"));
-  assert(ensure_directory("decode_capture_dir"));
-
   {
     FILE *fp = fopen("decode_capture_file", "wb");
     assert(fp != NULL);
     fputs("x", fp);
     fclose(fp);
   }
-  assert(!ensure_directory("decode_capture_file"));
 
   {
     const uint8_t bytes[] = {1u, 2u, 3u};
     uint8_t *loaded = NULL;
     size_t loaded_len = 0u;
-    assert(write_binary_file("decode_capture.bin", bytes, sizeof(bytes)));
+    ok = write_binary_file(".", "decode_capture.bin", bytes, sizeof(bytes));
+    assert(ok);
     ok = po_frame_read_file("decode_capture.bin", &loaded, &loaded_len);
     assert(ok);
     assert(loaded_len == sizeof(bytes));
@@ -156,7 +178,8 @@ static void test_decode_helpers(void) {
     free(loaded);
   }
 
-  assert(!write_binary_file("missing-dir/out.bin", "x", 1u));
+  ok = write_binary_file("missing-dir", "out.bin", "x", 1u);
+  assert(!ok);
   ok = po_frame_read_file("missing.bin", NULL, NULL);
   assert(!ok);
 
@@ -167,8 +190,6 @@ static void test_decode_helpers(void) {
     fwrite(bytes, 1u, sizeof(bytes), fp);
     fclose(fp);
   }
-
-  assert(!ensure_directory("missing-parent/decode_capture_dir"));
 
   /* Shared reader with valid file + NULL out pointers. */
   {
@@ -493,6 +514,8 @@ static void test_decode_wav_edge_cases(void) {
   assert(!ok);
 }
 
+static void forensics_write_file(const char *path, const uint8_t *bytes, size_t length);
+
 static void test_decode_wav_extensible(void) {
   /* PCM32 with 24 valid bits, two mono samples at +0.5 and -0.5. */
   uint8_t bytes[] = {'R',  'I', 'F', 'F',  68, 0,    0,    0,    'W',  'A', 'V', 'E',  'f',
@@ -510,7 +533,7 @@ static void test_decode_wav_extensible(void) {
       bytes[71] = 0x3f;
       bytes[75] = 0xbf;
     }
-    assert(write_binary_file("decode_capture_extensible.wav", bytes, sizeof(bytes)));
+    forensics_write_file("decode_capture_extensible.wav", bytes, sizeof(bytes));
     ok = decode_wav("decode_capture_extensible.wav", &wav);
     assert(ok);
     assert(wav.sample_rate == 48000u && wav.sample_count == 2u);
@@ -518,7 +541,7 @@ static void test_decode_wav_extensible(void) {
     free(wav.samples);
   }
   bytes[59] ^= 1; /* A matching format number alone is not a valid subtype GUID. */
-  assert(write_binary_file("decode_capture_extensible.wav", bytes, sizeof(bytes)));
+  forensics_write_file("decode_capture_extensible.wav", bytes, sizeof(bytes));
   ok = decode_wav("decode_capture_extensible.wav", &wav);
   assert(!ok);
 }
@@ -550,6 +573,7 @@ static void test_decode_capture_main_paths(void) {
   assert(result == 0);
   result = po32_decode_capture_example_main(3, bad_signal_argv);
   assert(result == 2);
+  assert(access("decode_capture_fail", F_OK) != 0);
 
   {
     FILE *summary = fopen("decode_capture_out/summary.txt", "rb");
@@ -572,7 +596,9 @@ static void test_packet_dump_helpers(void) {
   po32_packet_t encoded;
   FILE *pattern_summary;
 
-  assert(ensure_directory("decode_capture_dump"));
+  int stopped;
+  int made = mkdir("decode_capture_dump", 0700);
+  assert(made == 0);
   pattern_summary = fopen("decode_capture_dump/pattern_summary.txt", "w");
   assert(pattern_summary != NULL);
 
@@ -586,7 +612,8 @@ static void test_packet_dump_helpers(void) {
   assert(po32_packet_encode(PO32_TAG_PATCH, &patch, &encoded) == PO32_OK);
   packet = encoded;
   packet.offset = 1u;
-  assert(dump_packet(&packet, &ctx) == 0);
+  stopped = dump_packet(&packet, &ctx);
+  assert(!stopped && !ctx.failed);
 
   knob.instrument = 1u;
   knob.kind = PO32_KNOB_PITCH;
@@ -594,13 +621,15 @@ static void test_packet_dump_helpers(void) {
   assert(po32_packet_encode(PO32_TAG_KNOB, &knob, &encoded) == PO32_OK);
   packet = encoded;
   packet.offset = 3u;
-  assert(dump_packet(&packet, &ctx) == 0);
+  stopped = dump_packet(&packet, &ctx);
+  assert(!stopped && !ctx.failed);
 
   reset.instrument = 1u;
   assert(po32_packet_encode(PO32_TAG_RESET, &reset, &encoded) == PO32_OK);
   packet = encoded;
   packet.offset = 4u;
-  assert(dump_packet(&packet, &ctx) == 0);
+  stopped = dump_packet(&packet, &ctx);
+  assert(!stopped && !ctx.failed);
 
   memset(&pattern, 0, sizeof(pattern));
   po32_pattern_init(&pattern, 2u);
@@ -608,7 +637,8 @@ static void test_packet_dump_helpers(void) {
   assert(po32_packet_encode(PO32_TAG_PATTERN, &pattern, &encoded) == PO32_OK);
   packet = encoded;
   packet.offset = 5u;
-  assert(dump_packet(&packet, &ctx) == 0);
+  stopped = dump_packet(&packet, &ctx);
+  assert(!stopped && !ctx.failed);
 
   memset(&state, 0, sizeof(state));
   po32_morph_pairs_default(state.morph_pairs, PO32_STATE_MORPH_PAIR_COUNT);
@@ -619,7 +649,8 @@ static void test_packet_dump_helpers(void) {
   assert(po32_packet_encode(PO32_TAG_STATE, &state, &encoded) == PO32_OK);
   packet = encoded;
   packet.offset = 17u;
-  assert(dump_packet(&packet, &ctx) == 0);
+  stopped = dump_packet(&packet, &ctx);
+  assert(!stopped && !ctx.failed);
 
   fclose(pattern_summary);
 
@@ -646,7 +677,8 @@ static void test_packet_dump_helpers(void) {
 
   ctx.output_dir = "decode_capture_file";
   ctx.pattern_summary_fp = NULL;
-  assert(dump_packet(&packet, &ctx) == 1);
+  stopped = dump_packet(&packet, &ctx);
+  assert(stopped && ctx.failed);
 }
 
 static void test_summary_helpers_direct(void) {
@@ -760,8 +792,8 @@ static void test_long_state_chain(void) {
   po32_status_t status =
       po32_state_raw_encode(&state, packet.payload, sizeof(packet.payload), &packet.payload_len);
   assert(status == PO32_OK);
-  int ok = ensure_directory("long-chain");
-  assert(ok);
+  int made = mkdir("long-chain", 0700);
+  assert(made == 0);
   FILE *summary = fopen("long-chain/pattern_summary.txt", "w");
   assert(summary);
   packet_dump_ctx_t ctx = {.output_dir = "long-chain", .pattern_summary_fp = summary};
@@ -818,6 +850,44 @@ static int forensics_run_cli(int (*entry)(int, char **), int argc, char **argv, 
   forensics_read_text(stdout_path, stdout_text, stdout_capacity);
   forensics_read_text(stderr_path, stderr_text, stderr_capacity);
   return rc;
+}
+
+static void test_export_failures(void) {
+  const char *files[] = {"frame.bin",
+                         "body.bin",
+                         "pattern_summary.txt",
+                         "packet_01_patch/payload.bin",
+                         "packet_01_patch/packet.txt",
+                         "summary.txt"};
+  char dir[64], path[128], output[512], error[512];
+  char *args[] = {"po32_decode_capture", "decode_capture_input.wav", dir, NULL};
+  for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); ++i) {
+    snprintf(dir, sizeof(dir), "failed-dump-%zu", i);
+    snprintf(path, sizeof(path), "%s/%s", dir, files[i]);
+    blocked_path = path;
+    int rc = forensics_run_cli(po32_decode_capture_example_main, 3, args, output, sizeof(output),
+                               error, sizeof(error));
+    blocked_path = NULL;
+    assert(rc != 0 && !output[0] && error[0]);
+    snprintf(path, sizeof(path), "%s/summary.txt", dir);
+    assert(access(path, F_OK) != 0);
+  }
+  strcpy(dir, "failed-close");
+  blocked_path = "failed-close/packet_01_patch/packet.txt";
+  fail_close = 1;
+  int failed = forensics_run_cli(po32_decode_capture_example_main, 3, args, output, sizeof(output),
+                                 error, sizeof(error));
+  blocked_path = NULL;
+  fail_close = 0;
+  assert(failed != 0 && !output[0] && error[0]);
+  assert(access("failed-close/summary.txt", F_OK) != 0);
+  strcpy(dir, "decode_capture_out");
+  forensics_write_file("decode_capture_out/frame.bin", (const uint8_t *)"old", 3);
+  int rc = forensics_run_cli(po32_decode_capture_example_main, 3, args, output, sizeof(output),
+                             error, sizeof(error));
+  assert(rc != 0 && !output[0] && error[0]);
+  forensics_read_text("decode_capture_out/frame.bin", output, sizeof(output));
+  assert(!strcmp(output, "old"));
 }
 
 static size_t forensics_frame33(uint8_t *frame, size_t capacity, uint16_t raw_tag,
@@ -1067,12 +1137,23 @@ static void test_capture_forensics_cli(void) {
 }
 
 int main(void) {
+  char dir[128];
+  int made = 0;
+  for (unsigned i = 0; i < 100 && !made; ++i) {
+    snprintf(dir, sizeof(dir), "po32-captures-%ld-%u", (long)getpid(), i);
+    made = mkdir(dir, 0700) == 0;
+    assert(made || errno == EEXIST);
+  }
+  assert(made);
+  int status = chdir(dir);
+  assert(status == 0);
   test_decode_helpers();
   test_decode_wav_formats();
   test_decode_wav_pcm24_and_pcm32();
   test_decode_wav_edge_cases();
   test_decode_wav_extensible();
   test_decode_capture_main_paths();
+  test_export_failures();
   test_packet_dump_helpers();
   test_long_state_chain();
   test_summary_helpers_direct();

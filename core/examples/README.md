@@ -93,6 +93,12 @@ the modem signal. The state report in `packet.txt` and `pattern_summary.txt`
 includes the full chain, including repeated patterns and chains longer than
 the legacy 16-entry packet type can hold.
 
+Use a new output directory for each PO-32 decode. The CLI now refuses existing
+directories to prevent overwrites and stale packet files. It creates the
+directory after decoding and exits with an error if any export fails. In that
+case the directory may contain partial files. Keep the original WAV and retry
+with a fresh directory.
+
 ### Stereo Capture Input
 
 The PO-33 and PO-35 decoders accept stereo WAV files containing PCM16, PCM24,
