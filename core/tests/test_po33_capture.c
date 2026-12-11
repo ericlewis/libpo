@@ -271,6 +271,27 @@ static void test_stereo_roundtrip(void) {
     po_capture_t capture = render_fixture(wire, length, 44100, 0.60, mode);
     status = recover(&capture, NULL, 0);
     assert(!status);
+    po_capture_scan_t scan;
+    status = po_capture_scan_init(&scan, &capture, PO_STEREO_CHANNEL_NORMAL);
+    assert(status);
+    size_t n = po_capture_scan_raw(&scan);
+    assert(n == 0);
+    po_capture_scan_swap(&scan);
+    n = po_capture_scan_family(&scan, PO_FRAME_FAMILY_PO33);
+    if (mode == 2) {
+      assert(n >= length && !memcmp(scan.wire, wire, length));
+      uint8_t *direct = NULL;
+      size_t direct_length = 0;
+      status = po_capture_decode(&capture, PO_STEREO_CHANNEL_SWAPPED, &direct, &direct_length);
+      assert(status && n == direct_length && !memcmp(scan.wire, direct, n));
+      free(direct);
+    } else {
+      assert(!n);
+    }
+    po_capture_scan_swap(&scan);
+    n = po_capture_scan_raw(&scan);
+    assert(!n);
+    po_capture_scan_destroy(&scan);
     free(capture.samples);
   }
   /* Removing the final packet must not establish a complete backup. */

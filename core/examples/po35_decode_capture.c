@@ -461,7 +461,7 @@ int main(int argc, char **argv) {
   po_capture_t capture = {0};
   po35_synth_bank_t bank = PO35_SYNTH_BANK_HIGH;
   po_stereo_channel_order_t order = PO_STEREO_CHANNEL_NORMAL;
-  uint8_t *wire = NULL;
+  po_capture_scan_t scan = {0};
   size_t length = 0;
   int force_swap = 0, bank_seen = 0, found = 0, ok = 0;
   if (argc < 3) {
@@ -491,23 +491,29 @@ int main(int argc, char **argv) {
     fprintf(stderr, "Cannot read supported stereo WAV capture.\n");
     return 1;
   }
+  if (!po_capture_scan_init(&scan, &capture, PO_STEREO_CHANNEL_NORMAL)) {
+    fprintf(stderr, "Cannot demodulate capture.\n");
+    free(capture.samples);
+    return 1;
+  }
   for (unsigned attempt = force_swap ? 1u : 0u; attempt < 2u; ++attempt) {
     po35_decode_result_t result;
     order = attempt ? PO_STEREO_CHANNEL_SWAPPED : PO_STEREO_CHANNEL_NORMAL;
-    if (po_capture_decode_for_family(&capture, order, PO_FRAME_FAMILY_PO35, &wire, &length) &&
-        po35_frame_parse(wire, length, NULL, NULL, &result) == PO_OK && result.done) {
+    if (attempt)
+      po_capture_scan_swap(&scan);
+    length = po_capture_scan_family(&scan, PO_FRAME_FAMILY_PO35);
+    if (length && po35_frame_parse(scan.wire, length, NULL, NULL, &result) == PO_OK &&
+        result.done) {
       found = 1;
       length = result.frame_bytes;
       break;
     }
-    free(wire);
-    wire = NULL;
   }
   if (found)
-    ok = d35_write_outputs(argv[2], wire, length, capture.rate, order, bank);
+    ok = d35_write_outputs(argv[2], scan.wire, length, capture.rate, order, bank);
   else
     fprintf(stderr, "No complete CRC-valid PO-35 frame in the requested channel order(s).\n");
-  free(wire);
+  po_capture_scan_destroy(&scan);
   free(capture.samples);
   return ok ? 0 : 1;
 }

@@ -34,7 +34,10 @@ counts: `double` elements for scalars, bytes for scratch and recovered wire.
 Input samples remain unchanged, and all buffers must be nonoverlapping.
 
 The receiver accepts finite interleaved float input at 32,000 through
-192,000 Hz. Channel order is explicit. It finds the counter preamble and
+192,000 Hz. Channel order is explicit. Timing recovery uses the recorded channel
+order for both choices. Swapping exchanges the two-bit channel fields of each
+recovered symbol. This keeps the timing pilot identical even when the compiler
+fuses floating-point operations. The receiver finds the counter preamble and
 recovers wire bytes, potentially including bytes beyond the final packet.
 Always pass those bytes to the relevant model parser to establish completion.
 

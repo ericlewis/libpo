@@ -122,8 +122,8 @@ you need a later complete bank instead of the first one.
 ### Capture Diagnosis
 
 `po_capture_doctor` reads one valid stereo capture and reports its source WAV
-sample format, sample rate and frame count. It then runs the existing one-shot
-receiver once with normal channel order and once with swapped order. For every
+sample format, sample rate and frame count. It recovers timing once and checks
+both channel orders, exchanging the two channel fields in each symbol. For every
 recovered wire span it reports both the PO-33 and PO-35 parser outcomes,
 including completion; when the receiver returns no wire span, the family
 parsers are explicitly `not-run`. Text is the default; `--json` emits the same
@@ -141,8 +141,8 @@ diagnostic.
 
 `po_transfer_verify` compares one explicit, complete raw reference frame with
 one readable stereo capture. Select `--family po33` or `--family po35`; the
-command demodulates normal and swapped channel order separately and reports
-both candidates. For each order it selects the first complete checksum-valid
+command demodulates once, checks normal and swapped channel order independently
+and reports both candidates. For each order it selects the first complete checksum-valid
 frame of the requested family. If none completes, it retains the first preamble
 candidate for parser diagnostics. It does not repair bytes, stitch transfers,
 infer a family, or choose a channel order. Selection never depends on matching

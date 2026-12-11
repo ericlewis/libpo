@@ -26,6 +26,24 @@ typedef struct po_capture {
 int po_capture_read(const char *path, po_capture_t *out);
 /* As above, with a static source encoding name on success, NULL on failure. */
 int po_capture_read_format(const char *path, po_capture_t *out, const char **encoding);
+/* Hosted scanner. Initialize once for a recording and destroy after both
+ * orders. Copy first for chronological iteration. Finish all iterations before
+ * swapping. The next search overwrites the borrowed wire buffer. */
+typedef struct po_capture_scan {
+  po_stereo_candidates_t first;
+  uint8_t *nibbles, *wire;
+  size_t capacity;
+} po_capture_scan_t;
+
+int po_capture_scan_init(po_capture_scan_t *scan, const po_capture_t *capture,
+                         po_stereo_channel_order_t order);
+void po_capture_scan_swap(po_capture_scan_t *scan);
+void po_capture_scan_destroy(po_capture_scan_t *scan);
+/* Return wire length or zero. The raw search keeps the one-shot alignment
+ * preference. The family search follows the retry policy described below. */
+size_t po_capture_scan_raw(po_capture_scan_t *scan);
+size_t po_capture_scan_family(po_capture_scan_t *scan, po_frame_family_t family);
+
 int po_capture_decode(const po_capture_t *capture, po_stereo_channel_order_t order,
                       uint8_t **out_wire, size_t *out_length);
 /* Prefer the first complete checksum-valid frame for family in capture order.

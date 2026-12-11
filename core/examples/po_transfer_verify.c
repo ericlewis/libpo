@@ -10,7 +10,6 @@ enum { PO_TRANSFER_VERIFY_ORDER_COUNT = 2 };
 
 typedef struct po_transfer_verify_candidate {
   po_stereo_channel_order_t order;
-  uint8_t *wire;
   size_t wire_bytes;
   po_frame_report_t report;
   int recovered;
@@ -50,29 +49,28 @@ static const char *po_transfer_verify_parser_name(const po_transfer_verify_candi
 static void po_transfer_verify_candidate_destroy(po_transfer_verify_candidate_t *candidate) {
   if (candidate == NULL)
     return;
-  free(candidate->wire);
   po_frame_report_destroy(&candidate->report);
   *candidate = (po_transfer_verify_candidate_t){0};
 }
 
-static int po_transfer_verify_collect_candidate(const po_capture_t *capture,
-                                                po_frame_family_t family, const uint8_t *reference,
-                                                size_t reference_bytes,
+static int po_transfer_verify_collect_candidate(po_capture_scan_t *scan, po_frame_family_t family,
+                                                const uint8_t *reference, size_t reference_bytes,
                                                 po_stereo_channel_order_t order,
                                                 po_transfer_verify_candidate_t *out) {
-  if (capture == NULL || reference == NULL || out == NULL)
+  if (scan == NULL || reference == NULL || out == NULL)
     return 0;
   *out = (po_transfer_verify_candidate_t){.order = order};
-  if (!po_capture_decode_for_family(capture, order, family, &out->wire, &out->wire_bytes))
+  out->wire_bytes = po_capture_scan_family(scan, family);
+  if (!out->wire_bytes)
     return 1;
   out->recovered = 1;
-  if (!po_frame_report_collect(family, out->wire, out->wire_bytes, &out->report)) {
+  if (!po_frame_report_collect(family, scan->wire, out->wire_bytes, &out->report)) {
     po_transfer_verify_candidate_destroy(out);
     return 0;
   }
   out->exact = po_frame_report_has_complete_frame(&out->report) &&
                out->report.consumed_bytes == reference_bytes &&
-               memcmp(out->wire, reference, reference_bytes) == 0;
+               memcmp(scan->wire, reference, reference_bytes) == 0;
   return 1;
 }
 
@@ -105,6 +103,7 @@ int main(int argc, char **argv) {
   po_frame_family_t family;
   po_frame_report_t reference_report = {0};
   po_capture_t capture = {0};
+  po_capture_scan_t scan = {0};
   po_transfer_verify_candidate_t candidates[PO_TRANSFER_VERIFY_ORDER_COUNT] = {{0}};
   uint8_t *reference = NULL;
   size_t reference_bytes = 0u;
@@ -132,8 +131,14 @@ int main(int argc, char **argv) {
     fprintf(stderr, "Cannot read capture WAV: %s\n", argv[4]);
     goto cleanup;
   }
+  if (!po_capture_scan_init(&scan, &capture, PO_STEREO_CHANNEL_NORMAL)) {
+    fprintf(stderr, "Cannot demodulate capture.\n");
+    goto cleanup;
+  }
   for (size_t index = 0; index < PO_TRANSFER_VERIFY_ORDER_COUNT; ++index) {
-    if (!po_transfer_verify_collect_candidate(&capture, family, reference, reference_bytes,
+    if (index)
+      po_capture_scan_swap(&scan);
+    if (!po_transfer_verify_collect_candidate(&scan, family, reference, reference_bytes,
                                               po_transfer_verify_orders[index],
                                               candidates + index)) {
       fprintf(stderr, "Cannot inspect recovered capture candidate.\n");
@@ -153,6 +158,7 @@ int main(int argc, char **argv) {
 cleanup:
   for (size_t index = 0; index < PO_TRANSFER_VERIFY_ORDER_COUNT; ++index)
     po_transfer_verify_candidate_destroy(candidates + index);
+  po_capture_scan_destroy(&scan);
   free(capture.samples);
   po_frame_report_destroy(&reference_report);
   free(reference);

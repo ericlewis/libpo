@@ -10,7 +10,6 @@ enum { PO_CAPTURE_DOCTOR_FAMILY_COUNT = 2, PO_CAPTURE_DOCTOR_ORDER_COUNT = 2 };
 
 typedef struct po_capture_doctor_candidate {
   int recovered;
-  uint8_t *wire;
   size_t wire_bytes;
   po_frame_report_t reports[PO_CAPTURE_DOCTOR_FAMILY_COUNT];
 } po_capture_doctor_candidate_t;
@@ -40,27 +39,20 @@ static void po_capture_doctor_candidate_destroy(po_capture_doctor_candidate_t *c
   size_t index;
   if (candidate == NULL)
     return;
-  free(candidate->wire);
   for (index = 0; index < PO_CAPTURE_DOCTOR_FAMILY_COUNT; ++index)
     po_frame_report_destroy(candidate->reports + index);
   *candidate = (po_capture_doctor_candidate_t){0};
 }
 
-/* A transport failure intentionally remains only "not-recovered": the hosted
- * adapter does not expose a more specific reason, and this command must not
- * infer one from the waveform. */
-static int po_capture_doctor_collect_candidate(const po_capture_t *capture,
-                                               po_stereo_channel_order_t order,
+static int po_capture_doctor_collect_candidate(const uint8_t *wire, size_t length,
                                                po_capture_doctor_candidate_t *out) {
   size_t index;
-  if (capture == NULL || out == NULL)
-    return 0;
-  *out = (po_capture_doctor_candidate_t){0};
-  if (!po_capture_decode(capture, order, &out->wire, &out->wire_bytes))
+  *out = (po_capture_doctor_candidate_t){.wire_bytes = length};
+  if (!length)
     return 1;
   out->recovered = 1;
   for (index = 0; index < PO_CAPTURE_DOCTOR_FAMILY_COUNT; ++index) {
-    if (!po_frame_report_collect(po_capture_doctor_families[index], out->wire, out->wire_bytes,
+    if (!po_frame_report_collect(po_capture_doctor_families[index], wire, length,
                                  out->reports + index)) {
       po_capture_doctor_candidate_destroy(out);
       return 0;
@@ -170,6 +162,7 @@ static int po_capture_doctor_write_json(FILE *stream, const po_capture_t *captur
 
 int main(int argc, char **argv) {
   po_capture_t capture = {0};
+  po_capture_scan_t scan = {0};
   const char *format = NULL;
   po_capture_doctor_candidate_t candidates[PO_CAPTURE_DOCTOR_ORDER_COUNT] = {{0}};
   const char *path = NULL;
@@ -193,8 +186,14 @@ int main(int argc, char **argv) {
       fprintf(stderr, "Cannot write capture diagnostic.\n");
     return 1;
   }
+  if (!po_capture_scan_init(&scan, &capture, PO_STEREO_CHANNEL_NORMAL)) {
+    fprintf(stderr, "Cannot demodulate capture.\n");
+    goto cleanup;
+  }
   for (index = 0; index < PO_CAPTURE_DOCTOR_ORDER_COUNT; ++index) {
-    if (!po_capture_doctor_collect_candidate(&capture, po_capture_doctor_orders[index],
+    if (index)
+      po_capture_scan_swap(&scan);
+    if (!po_capture_doctor_collect_candidate(scan.wire, po_capture_scan_raw(&scan),
                                              candidates + index)) {
       fprintf(stderr, "Cannot collect capture diagnostic.\n");
       goto cleanup;
@@ -211,6 +210,7 @@ int main(int argc, char **argv) {
 cleanup:
   for (index = 0; index < PO_CAPTURE_DOCTOR_ORDER_COUNT; ++index)
     po_capture_doctor_candidate_destroy(candidates + index);
+  po_capture_scan_destroy(&scan);
   free(capture.samples);
   return rc;
 }

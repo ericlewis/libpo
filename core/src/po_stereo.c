@@ -1,4 +1,5 @@
 #include "po_stereo.h"
+#include "po_stereo_internal.h"
 #include "po_math_internal.h"
 
 #define PO_STEREO_PI           3.14159265358979323846
@@ -270,43 +271,6 @@ static size_t demodulate(double *x, double *pilot, uint8_t *nibbles, size_t n, u
   return count;
 }
 
-static uint8_t packed_byte(const uint8_t *nibbles, size_t index, size_t parity) {
-  return (uint8_t)(nibbles[2 * index + parity] | (nibbles[2 * index + parity + 1] << 4));
-}
-
-/* Caller has checked that a complete 4096-byte preamble fits at start. */
-static int counter_matches(const uint8_t *nibbles, size_t start) {
-  if (packed_byte(nibbles, 4092, start) != 0x4d || packed_byte(nibbles, 4093, start) != 0xb8 ||
-      packed_byte(nibbles, 4094, start) != 0x16 || packed_byte(nibbles, 4095, start) != 0x5d)
-    return 0;
-  for (size_t j = 0; j < 4092; ++j)
-    if (packed_byte(nibbles, j, start) != (uint8_t)j)
-      return 0;
-  return 1;
-}
-
-static po_status_t find_frame(const uint8_t *nibbles, size_t count, uint8_t *out, size_t capacity,
-                              size_t *out_len) {
-  size_t parity;
-  if (count < 8192)
-    return PO_ERR_FRAME;
-  for (parity = 0; parity < 2; ++parity) {
-    size_t length = (count - parity) / 2u, i;
-    for (i = 4092; i + 4 <= length; ++i) {
-      size_t start = i - 4092;
-      if (counter_matches(nibbles, 2 * start + parity)) {
-        *out_len = length - start;
-        if (capacity < *out_len)
-          return PO_ERR_BUFFER_TOO_SMALL;
-        for (size_t j = 0; j < *out_len; ++j)
-          out[j] = packed_byte(nibbles, start + j, parity);
-        return PO_OK;
-      }
-    }
-  }
-  return PO_ERR_FRAME;
-}
-
 po_status_t po_stereo_candidates_init_f32(po_stereo_candidates_t *candidates,
                                           const float *interleaved, size_t frame_count,
                                           uint32_t sample_rate, po_stereo_channel_order_t order,
@@ -336,12 +300,14 @@ po_status_t po_stereo_candidates_init_f32(po_stereo_candidates_t *candidates,
     double left = interleaved[2 * i], right = interleaved[2 * i + 1];
     if (!po_math_isfinite(left) || !po_math_isfinite(right))
       return PO_ERR_RANGE;
-    audio[2 * i] = order == PO_STEREO_CHANNEL_NORMAL ? left : right;
-    audio[2 * i + 1] = order == PO_STEREO_CHANNEL_NORMAL ? right : left;
+    audio[2 * i] = left;
+    audio[2 * i + 1] = right;
   }
   if (frame_count < 8192)
     return PO_ERR_FRAME;
   count = demodulate(audio, pilot, workspace->bytes, frame_count, sample_rate);
+  if (order == PO_STEREO_CHANNEL_SWAPPED)
+    po_stereo_swap_dibits(workspace->bytes, count);
   *candidates = (po_stereo_candidates_t){workspace->bytes, count, 8184u};
   return PO_OK;
 }
@@ -362,14 +328,14 @@ po_status_t po_stereo_candidates_next(po_stereo_candidates_t *candidates, uint8_
     if (sync < 8184u)
       continue;
     start = sync - 8184u;
-    if (!counter_matches(nibbles, start))
+    if (!po_stereo_counter_matches(nibbles, start))
       continue;
     length = (candidates->nibble_count - start) / 2u;
     *out_len = length;
     if (wire_capacity < length)
       return PO_ERR_BUFFER_TOO_SMALL;
     for (size_t j = 0; j < length; ++j)
-      out_wire[j] = packed_byte(nibbles, j, start);
+      out_wire[j] = po_stereo_packed_byte(nibbles, j, start);
     candidates->next_sync = sync + 1u;
     return PO_OK;
   }
@@ -391,5 +357,6 @@ po_status_t po_stereo_decode_f32(const float *interleaved, size_t frame_count, u
                                          workspace);
   if (status != PO_OK)
     return status;
-  return find_frame(candidates.nibbles, candidates.nibble_count, out_wire, wire_capacity, out_len);
+  return po_stereo_find_frame(candidates.nibbles, candidates.nibble_count, out_wire, wire_capacity,
+                              out_len);
 }
