@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
@@ -240,6 +241,30 @@ static void run(int argc, char **argv, int success) {
     assert(status != 0 && errno == ENOENT);
   }
 }
+static void test_crossing_warning(void) {
+  char *args[] = {"encode", input_path, output_path};
+  char message[512] = {0};
+  FILE *log = tmpfile();
+  int saved = dup(STDERR_FILENO);
+  assert(log && saved >= 0);
+  int status = dup2(fileno(log), STDERR_FILENO);
+  assert(status == STDERR_FILENO);
+  /* This fixture uses uninterrupted 255-byte chunks across the first block. */
+  make_fixture(8192, 0, 0);
+  run(3, args, 1);
+  assert(transmitted_bytes == fixture_bytes && !memcmp(transmitted, fixture, fixture_bytes));
+  status = fflush(stderr);
+  assert(status == 0);
+  status = dup2(saved, STDERR_FILENO);
+  assert(status == STDERR_FILENO);
+  status = close(saved);
+  assert(status == 0);
+  rewind(log);
+  size_t count = fread(message, 1, sizeof(message) - 1, log);
+  status = fclose(log);
+  assert(status == 0 && count && strstr(message, "selector 7") && strstr(message, "4096-byte"));
+}
+
 static void test_growth_and_padding(void) {
   char *argv[] = {"encode", input_path, output_path, "--sample", "7", wav_path};
   make_fixture(4096, 0, 0);
@@ -440,6 +465,7 @@ int main(void) {
   snprintf(output_path, sizeof(output_path), "%s/output.wav", directory);
   snprintf(wav_path, sizeof(wav_path), "%s/sample.wav", directory);
   snprintf(other_path, sizeof(other_path), "%s/other.wav", directory);
+  test_crossing_warning();
   test_growth_and_padding();
   test_channels_and_formats();
   test_rejections();

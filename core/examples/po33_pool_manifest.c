@@ -1,5 +1,6 @@
 /* Hosted description of observed PO-33 sample-pool topology. */
 #include "po33.h"
+#include "po33_transfer_layout.h"
 #include "po_frame_report.h"
 
 #include <inttypes.h>
@@ -139,7 +140,7 @@ static int po33_manifest_write(FILE *stream, const po33_sound_record_t *sound_re
 }
 
 int main(int argc, char **argv) {
-  po_frame_report_t report = {0};
+  po33_decode_result_t result;
   void *sound_records_memory = NULL;
   void *pools_memory = NULL;
   void *references_memory = NULL;
@@ -164,11 +165,7 @@ int main(int argc, char **argv) {
     fprintf(stderr, "Cannot read frame: %s\n", argv[1]);
     goto cleanup;
   }
-  if (!po_frame_report_collect(PO_FRAME_FAMILY_PO33, frame, frame_bytes, &report)) {
-    fprintf(stderr, "Cannot inspect PO-33 frame.\n");
-    goto cleanup;
-  }
-  if (!po_frame_report_is_exact_frame(&report)) {
+  if (!po33_check_transfer_layout(frame, frame_bytes, &result)) {
     fprintf(stderr, "Input is not one complete PO-33 frame: %s\n", argv[1]);
     goto cleanup;
   }
@@ -211,7 +208,6 @@ cleanup:
   free(references_memory);
   free(pools_memory);
   free(sound_records_memory);
-  po_frame_report_destroy(&report);
   free(frame);
   return rc;
 }
