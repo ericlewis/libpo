@@ -248,13 +248,23 @@ static void test_stereo_roundtrip(void) {
     assert(status);
     free(read.samples);
     {
+      const uint32_t masks[] = {0u, 3u, 0x30u};
       make_extensible(path);
-      read = (po_capture_t){0};
-      status = po_capture_read(path, &read);
-      assert(status);
-      status = recover(&read, wire, length);
-      assert(status);
-      free(read.samples);
+      for (size_t mask = 0; mask < sizeof(masks) / sizeof(masks[0]); ++mask) {
+        FILE *fp = fopen(path, "r+b");
+        assert(fp);
+        status = fseek(fp, 40, SEEK_SET);
+        assert(status == 0);
+        put32(fp, masks[mask]);
+        status = fclose(fp);
+        assert(status == 0);
+        read = (po_capture_t){0};
+        status = po_capture_read(path, &read);
+        assert(status);
+        status = recover(&read, wire, length);
+        assert(status);
+        free(read.samples);
+      }
     }
   }
   for (int mode = 1; mode <= 2; ++mode) {

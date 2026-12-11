@@ -1,6 +1,7 @@
 # PO-33 FX mapping
 
-[Pattern storage](PO33.md#record-layout) · [Hardware evidence](PO33_EFFECTS_STATE.md)
+[Pattern storage](PO33.md#record-layout) · [Hardware evidence](PO33_EFFECTS_STATE.md) ·
+[Additional playback measurements and reproduction protocol](PO33_FX_PLAYBACK.md)
 
 The [manufacturer's guide](https://teenage.engineering/guides/po-33/en) names
 sixteen FX buttons. Each pattern stores sixteen four-bit codes, high nibble

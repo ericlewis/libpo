@@ -1,5 +1,7 @@
 # PO-33 control playback
 
+[Additional key, level and endpoint calibration](PO33_CONTROL_CALIBRATION.md)
+
 [Sampler layout](PO33.md#pattern-parameters-and-controls) ·
 [Control hypotheses](FIELD_HYPOTHESES.md#5-guess-control-roles-before-guessing-exact-scales) ·
 [C API](../api/PO33.md#resonance)
