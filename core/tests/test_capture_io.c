@@ -822,9 +822,11 @@ static void test_capture_doctor(void) {
   assert(po33_write_transfer_wav("doctor-po33.wav", frame33, frame33_size, 48000));
   assert(po35_write_transfer_wav("doctor-po35.wav", frame35, frame35_size, 48000));
 
+  reset();
   rc = doctor_run_cli(po_capture_doctor_example_main, 2, po33_text, stdout_text,
                       sizeof(stdout_text), stderr_text, sizeof(stderr_text));
   assert(rc == 0 && stderr_text[0] == '\0');
+  assert(failures[IO_FOPEN].calls == 1 && failures[IO_READ].calls == 1);
   assert(
       strstr(stdout_text, "capture status=ok format=pcm16 channels=2 sample_rate=48000 frames=") ==
       stdout_text);

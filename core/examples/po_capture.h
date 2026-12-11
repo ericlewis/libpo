@@ -24,6 +24,8 @@ typedef struct po_capture {
 /* Stereo modem capture: 32000..192000 Hz, at least half a second.
  * Output must be empty. Caller frees samples after a successful read. */
 int po_capture_read(const char *path, po_capture_t *out);
+/* As above, with a static source encoding name on success, NULL on failure. */
+int po_capture_read_format(const char *path, po_capture_t *out, const char **encoding);
 int po_capture_decode(const po_capture_t *capture, po_stereo_channel_order_t order,
                       uint8_t **out_wire, size_t *out_length);
 /* Prefer the first complete checksum-valid frame for family in capture order.

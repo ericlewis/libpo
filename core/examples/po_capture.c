@@ -15,7 +15,7 @@ static uint32_t le32(const uint8_t *p) {
   return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
-int po_audio_read(const char *path, po_audio_t *out) {
+static int read_audio(const char *path, po_audio_t *out, const char **encoding) {
   FILE *fp;
   po_audio_t audio = {0};
   if (out == NULL)
@@ -107,19 +107,28 @@ cleanup:
   free(file);
   if (fclose(fp) != 0)
     ok = 0;
-  if (ok)
+  if (ok) {
     *out = audio;
-  else
+    if (encoding)
+      *encoding = format == 3 ? "float32" : bits == 16 ? "pcm16" : bits == 24 ? "pcm24" : "pcm32";
+  } else
     free(audio.samples);
   return ok;
 }
 
-int po_capture_read(const char *path, po_capture_t *out) {
+int po_audio_read(const char *path, po_audio_t *out) {
+  return read_audio(path, out, NULL);
+}
+
+int po_capture_read_format(const char *path, po_capture_t *out, const char **encoding) {
+  const char *format = NULL;
+  if (encoding)
+    *encoding = NULL;
   po_audio_t audio = {0};
   if (out == NULL)
     return 0;
   *out = (po_capture_t){0};
-  if (!po_audio_read(path, &audio))
+  if (!read_audio(path, &audio, &format))
     return 0;
   if (audio.channels != 2 || audio.rate < 32000 || audio.frames < audio.rate / 2) {
     free(audio.samples);
@@ -128,7 +137,13 @@ int po_capture_read(const char *path, po_capture_t *out) {
   out->samples = audio.samples;
   out->frames = audio.frames;
   out->rate = audio.rate;
+  if (encoding)
+    *encoding = format;
   return 1;
+}
+
+int po_capture_read(const char *path, po_capture_t *out) {
+  return po_capture_read_format(path, out, NULL);
 }
 
 static int po_capture_complete(po_frame_family_t family, const uint8_t *wire, size_t length) {
