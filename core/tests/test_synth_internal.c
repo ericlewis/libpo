@@ -32,8 +32,9 @@ static void test_lut_functions(void) {
   value = po32_lut_exp2f(0.0f);
   assert(abs_diff(value, 1.0f) < 0.001f);
   /* Just below zero, the fractional table coordinate can round to 1024. */
+  float before_endpoint = po32_lut_exp2f(-1.0e-7f);
   value = po32_lut_exp2f(-1.0e-8f);
-  assert(value >= po32_lut_exp2f(-1.0e-7f));
+  assert(value >= before_endpoint);
   assert(value <= 1.0f && 1.0f - value <= FLT_EPSILON);
   value = po32_lut_log2f(0.0f);
   assert(value == -126.0f);
