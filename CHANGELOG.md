@@ -6,21 +6,31 @@ The format is based on Keep a Changelog, and the project follows Semantic Versio
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-11
+
 ### Added
-- `po_capture_doctor --scan` lists all stereo transfer attempts, including
-  incomplete attempts before a successful retry.
-- The PO-33 manifest and encoder warn when a sample packet spans a 4,096-byte
-  allocation boundary. They preserve the original packet layout.
+- `po_capture_doctor --scan` lists every detected stereo transfer attempt in
+  capture order within each channel order. Use `--scan --json` to inspect
+  failed attempts alongside successful retries.
+- `po33_pool_manifest` and `po33_encode_capture` warn when a sample packet
+  crosses a 4,096-byte allocation boundary. Both preserve the packet layout.
+- New PO-33 playback notes document measured FX behavior, melodic key offsets,
+  level response and filter calibration.
+
+### Changed
+- **PO-32 export scripts** must pass a new directory to `po32_decode_capture`
+  on every run. The command refuses existing directories to prevent overwrites
+  and stale packet files. A failed export can leave partial files.
 
 ### Fixed
-- PO-32 one-shot decoding discards packets from interrupted attempts when a
-  new transfer starts. Very slow pitch decay now interpolates correctly at
-  the lookup table endpoint.
-- PO-32 capture exports report long pattern chains and fail on incomplete
-  writes. Use a new output directory for every run. Existing directories
-  are now rejected to prevent accidental overwrites.
-- Empty PO-35 speech slots can be exported even with a zero frame rate.
-- Stereo transfer WAVs use binary file descriptors on Windows.
+- PO-32 one-shot decoding discards packets from an interrupted attempt when
+  it finds a new transfer. This also works when the retry contains no packets.
+- PO-32 exports report complete pattern chains longer than 16 entries and
+  return an error on incomplete writes.
+- Very slow PO-32 pitch decay no longer drops abruptly at the lookup table
+  endpoint.
+- Empty PO-35 speech slots retain their raw data even with a zero frame rate.
+- Stereo transfer WAVs preserve binary data on Windows.
 
 ### Performance
 - Stereo diagnosis, readback verification and PO-35 channel retries share
@@ -28,6 +38,13 @@ The format is based on Keep a Changelog, and the project follows Semantic Versio
 - PO-33 quantization selects companding segments directly. PO-35 analysis
   reuses overlapping windows and processes independent pitch lags together.
   PO-32 synthesis reads the distortion control once per render block.
+
+### Validation
+- The public C headers are unchanged from 2.1.0. Software replay recovered
+  byte-identical reference frames from 72 archived stereo recordings.
+- No new hardware transfers were performed for this release. The PO-33
+  boundary warning reflects a previous device readback where the display
+  showed `End` but some stored samples had changed.
 
 ## [2.1.0] - 2026-11-21
 
