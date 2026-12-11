@@ -110,8 +110,13 @@ static void test_sample_quantizer(void) {
   for (int sample = -32768; sample <= 32767; ++sample) {
     uint8_t encoded = po33_sample_encode((int16_t)sample);
     int error = distance(sample, levels[encoded]);
-    for (unsigned other = 0; other < 256; ++other)
-      assert(error <= distance(sample, levels[other]));
+    assert(encoded != 255u); /* Both 0 and 255 decode to zero. Only 0 is canonical. */
+    for (unsigned other = 0; other < 256; ++other) {
+      int other_error = distance(sample, levels[other]);
+      assert(error <= other_error);
+      if (error == other_error)
+        assert(distance(0, levels[encoded]) <= distance(0, levels[other]));
+    }
   }
 }
 int main(void) {
