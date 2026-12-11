@@ -643,6 +643,7 @@ po32_status_t po32_synth_voice_render_f32(po32_synth_voice_t *v, float *out, siz
   synth_biquad_from_flat(v->noise_filt, &nf);
   synth_biquad_from_flat(v->eq_filt, &ef);
 
+  const float dist_amt = v->dist_amt;
   for (i = 0; i < n; ++i) {
     float t = (float)(v->samples_rendered + i) * inv_sr;
     float osc_env, noise_env;
@@ -748,8 +749,8 @@ po32_status_t po32_synth_voice_render_f32(po32_synth_voice_t *v, float *out, siz
     sample = osc_sample * v->osc_gain_mix * v->osc_vel_g +
              noise_sample * v->noise_gain_mix * v->noise_vel_g;
 
-    if (v->dist_amt > SYNTH_DISTORT_MIN_AMOUNT) {
-      sample = synth_distort(sample, v->dist_amt);
+    if (dist_amt > SYNTH_DISTORT_MIN_AMOUNT) {
+      sample = synth_distort(sample, dist_amt);
     }
 
     if (v->use_eq) {

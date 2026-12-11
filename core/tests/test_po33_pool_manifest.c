@@ -166,6 +166,44 @@ static size_t pool_manifest_make_empty_frame(uint8_t *frame, size_t capacity) {
   return length;
 }
 
+static void test_packet_boundaries(void) {
+  uint8_t frame[16000], data[255] = {0}, selector = 3u;
+  char output[1024], errors[512], *args[] = {"po33_pool_manifest", "layout.bin", NULL};
+  for (unsigned cross = 0; cross <= 1; ++cross) {
+    po33_builder_t builder;
+    size_t length, offset;
+    po_status_t status = po33_builder_init(&builder, frame, sizeof(frame));
+    assert(status == PO_OK);
+    pool_manifest_append(&builder, PO33_TAG_SOUND_SELECT, &selector, 1, NULL);
+    /* A split header and an unrelated extension must not shift the boundary. */
+    pool_manifest_append(&builder, PO33_TAG_SOUND_DATA, data, 4, NULL);
+    pool_manifest_append(&builder, 0x1234u, data, 15, NULL);
+    pool_manifest_append(&builder, PO33_TAG_SOUND_DATA, data, 5, NULL);
+    for (unsigned i = 0; i < 16; ++i)
+      pool_manifest_append(&builder, PO33_TAG_SOUND_DATA, data, 255, NULL);
+    pool_manifest_append(&builder, PO33_TAG_SOUND_DATA, data, 16 + cross, &offset);
+    for (unsigned i = 0; i < 16; ++i)
+      pool_manifest_append(&builder, PO33_TAG_SOUND_DATA, data, 255, NULL);
+    pool_manifest_append(&builder, PO33_TAG_SOUND_DATA, data, 16 - cross, NULL);
+    status = po33_builder_finish(&builder, &length);
+    assert(status == PO_OK);
+    pool_manifest_save("layout.bin", frame, length);
+    int rc = pool_manifest_run_cli(2, args, output, sizeof(output), errors, sizeof(errors));
+    assert(rc == 0 && strstr(output, "sample_allocation_bytes=8192"));
+    if (cross) {
+      char expected[128];
+      snprintf(expected, sizeof(expected), "selector 3 at frame offset %zu", offset);
+      assert(strstr(errors, expected) && strstr(errors, "4096-byte"));
+      frame[length - 1] ^= 1;
+      pool_manifest_save("layout.bin", frame, length);
+      rc = pool_manifest_run_cli(2, args, output, sizeof(output), errors, sizeof(errors));
+      assert(rc == 1 && !strstr(errors, "4096-byte"));
+    } else {
+      assert(errors[0] == 0);
+    }
+  }
+}
+
 static void test_pool_manifest(void) {
   pool_manifest_fixture_t fixture;
   uint8_t malformed[8192];
@@ -287,6 +325,7 @@ int main(void) {
   status = chdir(directory);
   assert(status == 0);
   test_pool_manifest();
+  test_packet_boundaries();
   puts("PO-33 pool manifest tests passed");
   return 0;
 }

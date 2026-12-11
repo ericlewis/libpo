@@ -27,24 +27,24 @@ static void test_counter_search(void) {
     nibbles_from_bytes(wire, 4096, nibbles, parity);
     memset(out, 0xa5, sizeof(out));
     written = 19;
-    status = find_frame(nibbles, 8192 + parity, out, 4095, &written);
+    status = po_stereo_find_frame(nibbles, 8192 + parity, out, 4095, &written);
     assert(status == PO_ERR_BUFFER_TOO_SMALL && written == 4096 && out[0] == 0xa5);
-    status = find_frame(nibbles, 8192 + parity, out, sizeof(out), &written);
+    status = po_stereo_find_frame(nibbles, 8192 + parity, out, sizeof(out), &written);
     assert(status == PO_OK && written == 4096 && !memcmp(wire, out, 4096));
   }
   for (size_t i = 4092; i < 4096; i++) {
     wire[i] ^= 1;
     nibbles_from_bytes(wire, 4096, nibbles, 0);
     written = 0;
-    status = find_frame(nibbles, 8192, out, sizeof(out), &written);
+    status = po_stereo_find_frame(nibbles, 8192, out, sizeof(out), &written);
     assert(status == PO_ERR_FRAME);
     wire[i] ^= 1;
   }
   wire[0] ^= 1;
   nibbles_from_bytes(wire, sizeof(wire), nibbles, 1);
-  status = find_frame(nibbles, sizeof(nibbles), out, sizeof(out), &written);
+  status = po_stereo_find_frame(nibbles, sizeof(nibbles), out, sizeof(out), &written);
   assert(status == PO_OK && written == 4096 && !memcmp(wire + 4096, out, 4096));
-  status = find_frame(nibbles, 8191, out, sizeof(out), &written);
+  status = po_stereo_find_frame(nibbles, 8191, out, sizeof(out), &written);
   assert(status == PO_ERR_FRAME);
 }
 static void test_workspace_guards(void) {
@@ -90,6 +90,9 @@ static void test_candidate_iteration(void) {
   nibbles_from_bytes(wire, sizeof(wire), nibbles, 1);
   wire[4096] = 0x22;
   nibbles_from_bytes(wire, sizeof(wire), nibbles + 8196, 0);
+  /* The old one-shot API still prefers the even-aligned second span. */
+  status = po_stereo_find_frame(nibbles, sizeof(nibbles), out, sizeof(out), &written);
+  assert(status == PO_OK && written == sizeof(wire) && !memcmp(out, wire, written));
   candidates = (po_stereo_candidates_t){nibbles, sizeof(nibbles), 8184};
   before = candidates;
   memset(out, 0xa5, sizeof(out));

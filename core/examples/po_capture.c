@@ -1,4 +1,5 @@
 #include "po_capture.h"
+#include "../src/po_stereo_internal.h"
 #include "po33.h"
 #include "po35.h"
 #include "po_wav_internal.h"
@@ -15,7 +16,7 @@ static uint32_t le32(const uint8_t *p) {
   return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
-int po_audio_read(const char *path, po_audio_t *out) {
+static int read_audio(const char *path, po_audio_t *out, const char **encoding) {
   FILE *fp;
   po_audio_t audio = {0};
   if (out == NULL)
@@ -107,19 +108,28 @@ cleanup:
   free(file);
   if (fclose(fp) != 0)
     ok = 0;
-  if (ok)
+  if (ok) {
     *out = audio;
-  else
+    if (encoding)
+      *encoding = format == 3 ? "float32" : bits == 16 ? "pcm16" : bits == 24 ? "pcm24" : "pcm32";
+  } else
     free(audio.samples);
   return ok;
 }
 
-int po_capture_read(const char *path, po_capture_t *out) {
+int po_audio_read(const char *path, po_audio_t *out) {
+  return read_audio(path, out, NULL);
+}
+
+int po_capture_read_format(const char *path, po_capture_t *out, const char **encoding) {
+  const char *format = NULL;
+  if (encoding)
+    *encoding = NULL;
   po_audio_t audio = {0};
   if (out == NULL)
     return 0;
   *out = (po_capture_t){0};
-  if (!po_audio_read(path, &audio))
+  if (!read_audio(path, &audio, &format))
     return 0;
   if (audio.channels != 2 || audio.rate < 32000 || audio.frames < audio.rate / 2) {
     free(audio.samples);
@@ -128,7 +138,13 @@ int po_capture_read(const char *path, po_capture_t *out) {
   out->samples = audio.samples;
   out->frames = audio.frames;
   out->rate = audio.rate;
+  if (encoding)
+    *encoding = format;
   return 1;
+}
+
+int po_capture_read(const char *path, po_capture_t *out) {
+  return po_capture_read_format(path, out, NULL);
 }
 
 static int po_capture_complete(po_frame_family_t family, const uint8_t *wire, size_t length) {
@@ -141,56 +157,77 @@ static int po_capture_complete(po_frame_family_t family, const uint8_t *wire, si
   }
 }
 
+void po_capture_scan_destroy(po_capture_scan_t *scan) {
+  free(scan->wire);
+  free(scan->nibbles);
+  *scan = (po_capture_scan_t){0};
+}
+
+int po_capture_scan_init(po_capture_scan_t *scan, const po_capture_t *capture,
+                         po_stereo_channel_order_t order) {
+  po_stereo_workspace_t work = {0};
+  if (!scan)
+    return 0;
+  *scan = (po_capture_scan_t){0};
+  if (!capture || !capture->samples || !capture->frames ||
+      po_stereo_decode_requirements(capture->frames, capture->rate, &work.scalar_count,
+                                    &work.byte_count, &scan->capacity) != PO_OK)
+    return 0;
+  work.scalars = (double *)malloc(work.scalar_count * sizeof(double));
+  work.bytes = scan->nibbles = (uint8_t *)malloc(work.byte_count);
+  scan->wire = (uint8_t *)malloc(scan->capacity);
+  int ok = work.scalars && work.bytes && scan->wire &&
+           po_stereo_candidates_init_f32(&scan->first, capture->samples, capture->frames,
+                                         capture->rate, order, &work) == PO_OK;
+  free(work.scalars);
+  if (!ok)
+    po_capture_scan_destroy(scan);
+  return ok;
+}
+
+void po_capture_scan_swap(po_capture_scan_t *scan) {
+  po_stereo_swap_dibits(scan->nibbles, scan->first.nibble_count);
+}
+
+size_t po_capture_scan_raw(po_capture_scan_t *scan) {
+  size_t length = 0;
+  return po_stereo_find_frame(scan->nibbles, scan->first.nibble_count, scan->wire, scan->capacity,
+                              &length) == PO_OK
+             ? length
+             : 0;
+}
+
+size_t po_capture_scan_family(po_capture_scan_t *scan, po_frame_family_t family) {
+  po_stereo_candidates_t it = scan->first;
+  size_t length;
+  if (family != PO_FRAME_FAMILY_PO33 && family != PO_FRAME_FAMILY_PO35)
+    return 0;
+  while (po_stereo_candidates_next(&it, scan->wire, scan->capacity, &length) == PO_OK)
+    if (po_capture_complete(family, scan->wire, length))
+      return length;
+  /* Retain the first failed candidate for diagnostics. */
+  it = scan->first;
+  return po_stereo_candidates_next(&it, scan->wire, scan->capacity, &length) == PO_OK ? length : 0;
+}
+
 static int po_capture_decode_impl(const po_capture_t *capture, po_stereo_channel_order_t order,
                                   const po_frame_family_t *family, uint8_t **out_wire,
                                   size_t *out_length) {
-  po_stereo_workspace_t work = {0};
-  uint8_t *wire = NULL;
-  size_t wire_capacity = 0, length = 0;
-  int ok = 0;
-  if (out_wire == NULL || out_length == NULL)
+  po_capture_scan_t scan;
+  if (!out_wire || !out_length)
     return 0;
   *out_wire = NULL;
   *out_length = 0;
-  if (capture == NULL || capture->samples == NULL || capture->frames == 0 ||
-      (family && *family != PO_FRAME_FAMILY_PO33 && *family != PO_FRAME_FAMILY_PO35))
+  if ((family && *family != PO_FRAME_FAMILY_PO33 && *family != PO_FRAME_FAMILY_PO35) ||
+      !po_capture_scan_init(&scan, capture, order))
     return 0;
-  if (po_stereo_decode_requirements(capture->frames, capture->rate, &work.scalar_count,
-                                    &work.byte_count, &wire_capacity) != PO32_OK)
-    return 0;
-  work.scalars = (double *)malloc(work.scalar_count * sizeof(double));
-  work.bytes = (uint8_t *)malloc(work.byte_count);
-  wire = (uint8_t *)malloc(wire_capacity);
-  if (work.scalars != NULL && work.bytes != NULL && wire != NULL) {
-    if (family) {
-      po_stereo_candidates_t candidates, first;
-      if (po_stereo_candidates_init_f32(&candidates, capture->samples, capture->frames,
-                                        capture->rate, order, &work) == PO_OK) {
-        first = candidates;
-        while (po_stereo_candidates_next(&candidates, wire, wire_capacity, &length) == PO_OK) {
-          if (po_capture_complete(*family, wire, length)) {
-            ok = 1;
-            break;
-          }
-        }
-        if (!ok) /* Retain the first failed candidate for existing diagnostics. */
-          ok = po_stereo_candidates_next(&first, wire, wire_capacity, &length) == PO_OK;
-      }
-    } else {
-      ok = po_stereo_decode_f32(capture->samples, capture->frames, capture->rate, order, &work,
-                                wire, wire_capacity, &length) == PO_OK;
-    }
+  *out_length = family ? po_capture_scan_family(&scan, *family) : po_capture_scan_raw(&scan);
+  if (*out_length) {
+    *out_wire = scan.wire;
+    scan.wire = NULL;
   }
-  if (ok) {
-    *out_wire = wire;
-    *out_length = length;
-    ok = 1;
-  }
-  if (!ok)
-    free(wire);
-  free(work.scalars);
-  free(work.bytes);
-  return ok;
+  po_capture_scan_destroy(&scan);
+  return *out_length != 0;
 }
 
 int po_capture_decode(const po_capture_t *capture, po_stereo_channel_order_t order,

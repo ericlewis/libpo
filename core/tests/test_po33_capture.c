@@ -269,8 +269,40 @@ static void test_stereo_roundtrip(void) {
   }
   for (int mode = 1; mode <= 2; ++mode) {
     po_capture_t capture = render_fixture(wire, length, 44100, 0.60, mode);
+    if (mode == 2)
+      for (size_t i = 0; i < capture.frames; ++i)
+        capture.samples[2 * i] *= 0.83f;
     status = recover(&capture, NULL, 0);
     assert(!status);
+    po_capture_scan_t scan;
+    status = po_capture_scan_init(&scan, &capture, PO_STEREO_CHANNEL_NORMAL);
+    assert(status);
+    size_t n = po_capture_scan_raw(&scan);
+    assert(n == 0);
+    po_capture_scan_swap(&scan);
+    n = po_capture_scan_family(&scan, PO_FRAME_FAMILY_PO33);
+    if (mode == 2) {
+      assert(n >= length && !memcmp(scan.wire, wire, length));
+      uint8_t *direct = NULL;
+      size_t direct_length = 0;
+      status = po_capture_decode(&capture, PO_STEREO_CHANNEL_SWAPPED, &direct, &direct_length);
+      assert(status && n == direct_length && !memcmp(scan.wire, direct, n));
+      free(direct);
+      /* Physically exchange asymmetric lanes and recover with no dibit swap. */
+      for (size_t i = 0; i < capture.frames; ++i) {
+        float left = capture.samples[2 * i];
+        capture.samples[2 * i] = capture.samples[2 * i + 1];
+        capture.samples[2 * i + 1] = left;
+      }
+      status = recover(&capture, wire, length);
+      assert(status);
+    } else {
+      assert(!n);
+    }
+    po_capture_scan_swap(&scan);
+    n = po_capture_scan_raw(&scan);
+    assert(!n);
+    po_capture_scan_destroy(&scan);
     free(capture.samples);
   }
   /* Removing the final packet must not establish a complete backup. */

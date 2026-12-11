@@ -1,5 +1,6 @@
 /* Edit validated PO-33 templates while preserving raw metadata and references. */
 #include "po33.h"
+#include "po33_transfer_layout.h"
 #include "po_capture.h"
 #include "po_file_io.h"
 #include "po_stereo_wav.h"
@@ -464,8 +465,7 @@ int main(int argc, char **argv) {
   for (size_t i = 0; i < edit_count; ++i)
     if (edits[i].kind == EDIT_RANGE && !edit_sound_rebuild(&output, &output_length, edits + i))
       goto cleanup;
-  if (po33_frame_parse(output, output_length, NULL, NULL, &result) != PO_OK || !result.done ||
-      result.frame_bytes != output_length)
+  if (!po33_check_transfer_layout(output, output_length, &result))
     goto cleanup;
   /* Output creation happens only after all input and edit validation. */
   if (!po33_write_transfer_wav(argv[2], output, output_length, rate)) {

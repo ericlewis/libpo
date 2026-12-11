@@ -1218,6 +1218,7 @@ static void po32_demod_on_byte(po32_demodulator_t *d, po32_packet_callback_t cb,
 
 typedef struct {
   po32_demodulator_t *demod;
+  po32_builder_t *one_shot;
   po32_packet_callback_t cb;
   void *user;
   float osc_sin, osc_cos;
@@ -1308,6 +1309,10 @@ static void po32_demod_run_boundary(po32_demod_run_t *run, int *stop) {
         run->bits_in_byte = 0u;
         run->byte_offset = 0u;
         run->demod->work_len = 0u;
+        /* Discard any complete packets retained from a failed attempt.
+         * A new frame can be empty, so waiting for its first packet is too late. */
+        if (run->one_shot && run->demod->packet_count)
+          po32_builder_reset(run->one_shot);
         run->demod->packet_count = 0;
       }
     } else {
@@ -1380,8 +1385,9 @@ const po32_final_tail_t *po32_demodulator_tail(const po32_demodulator_t *d) {
   return d != NULL ? &d->tail : NULL;
 }
 
-po32_status_t po32_demodulator_push(po32_demodulator_t *d, const float *samples, size_t count,
-                                    po32_packet_callback_t cb, void *user) {
+static po32_status_t po32_demodulator_push_impl(po32_demodulator_t *d, const float *samples,
+                                                size_t count, po32_packet_callback_t cb, void *user,
+                                                po32_builder_t *one_shot) {
   po32_demod_run_t run;
   int stop = 0;
 
@@ -1391,6 +1397,7 @@ po32_status_t po32_demodulator_push(po32_demodulator_t *d, const float *samples,
     return PO32_OK;
 
   po32_demod_run_init(&run, d, cb, user);
+  run.one_shot = one_shot;
 
   for (size_t i = 0u; i < count; ++i) {
     po32_status_t status = po32_demod_run_sample(&run, samples[i], &stop);
@@ -1405,6 +1412,11 @@ po32_status_t po32_demodulator_push(po32_demodulator_t *d, const float *samples,
   po32_demod_run_commit(&run);
 
   return PO32_OK;
+}
+
+po32_status_t po32_demodulator_push(po32_demodulator_t *d, const float *samples, size_t count,
+                                    po32_packet_callback_t cb, void *user) {
+  return po32_demodulator_push_impl(d, samples, count, cb, user, NULL);
 }
 
 void po32_demodulator_flush(po32_demodulator_t *d, po32_packet_callback_t callback, void *user) {
@@ -1532,7 +1544,8 @@ po32_status_t po32_decode_f32(const float *samples, size_t count, float sample_r
   }
 
   po32_demodulator_init(&demod, sample_rate);
-  status = po32_demodulator_push(&demod, samples, count, po32_decode_collect_packet, &ctx);
+  status = po32_demodulator_push_impl(&demod, samples, count, po32_decode_collect_packet, &ctx,
+                                      &builder);
   if (status != PO32_OK) {
     return status;
   }

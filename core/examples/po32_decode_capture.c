@@ -2,7 +2,6 @@
 #include "po_file_io.h"
 #include "po_wav_internal.h"
 
-#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,6 +19,7 @@ typedef struct {
   const char *output_dir;
   int packet_index;
   FILE *pattern_summary_fp;
+  int failed;
 } packet_dump_ctx_t;
 
 static uint16_t read_le16(const uint8_t *data) {
@@ -31,28 +31,25 @@ static uint32_t read_le32(const uint8_t *data) {
          (uint32_t)((uint32_t)data[2] << 16) | (uint32_t)((uint32_t)data[3] << 24);
 }
 
-static int ensure_directory(const char *path) {
-  struct stat st;
-  if (stat(path, &st) == 0) {
-    return S_ISDIR(st.st_mode);
-  }
-  if (mkdir(path, 0777) == 0) {
-    return 1;
-  }
-  return errno == EEXIST;
+static FILE *open_output_file(const char *dir, const char *name) {
+  char path[640];
+  int n = snprintf(path, sizeof(path), "%s/%s", dir, name);
+  if (n < 0 || (size_t)n >= sizeof(path))
+    return NULL;
+  return fopen(path, "wbx");
 }
 
-static int write_binary_file(const char *path, const void *data, size_t data_len) {
-  FILE *fp = fopen(path, "wb");
-  if (fp == NULL) {
+static int finish_output_file(FILE *fp) {
+  int failed = ferror(fp);
+  return fclose(fp) == 0 && !failed;
+}
+
+static int write_binary_file(const char *dir, const char *name, const void *data, size_t len) {
+  FILE *fp = open_output_file(dir, name);
+  if (!fp)
     return 0;
-  }
-  if (fwrite(data, 1u, data_len, fp) != data_len) {
-    fclose(fp);
-    return 0;
-  }
-  fclose(fp);
-  return 1;
+  size_t written = fwrite(data, 1, len, fp);
+  return finish_output_file(fp) && written == len;
 }
 
 static float pcm16_to_float(int16_t value) {
@@ -182,7 +179,7 @@ static void write_reset_fields(FILE *fp, const po32_reset_packet_t *reset) {
   fprintf(fp, "instrument=%u\n", reset->instrument);
 }
 
-static void write_state_fields(FILE *fp, const po32_state_packet_t *state) {
+static void write_state_fields(FILE *fp, const po32_state_raw_t *state) {
   fprintf(fp, "tempo=%u\n", state->tempo);
   fprintf(fp, "swing_times_12=%u\n", state->swing_times_12);
   fprintf(fp, "pattern_count=%zu\n", state->pattern_count);
@@ -247,7 +244,7 @@ static void write_pattern_summary(FILE *fp, int packet_index,
   fputc('\n', fp);
 }
 
-static void write_state_summary(FILE *fp, int packet_index, const po32_state_packet_t *state) {
+static void write_state_summary(FILE *fp, int packet_index, const po32_state_raw_t *state) {
   if (fp == NULL) {
     return;
   }
@@ -264,27 +261,18 @@ static void write_state_summary(FILE *fp, int packet_index, const po32_state_pac
 static int dump_packet(const po32_packet_t *packet, void *user) {
   packet_dump_ctx_t *ctx = (packet_dump_ctx_t *)user;
   char dir_path[512];
-  char payload_path[640];
-  char info_path[640];
-  FILE *fp;
-
+  /* A callback stop is a successful early exit to the parser. Record export
+   * errors separately so the caller never reads an unwritten final tail. */
+  ctx->failed = 1;
   ++ctx->packet_index;
-  (void)snprintf(dir_path, sizeof(dir_path), "%s/packet_%02d_%s", ctx->output_dir,
-                 ctx->packet_index, po32_tag_name(packet->tag_code));
-  if (!ensure_directory(dir_path)) {
+  int n = snprintf(dir_path, sizeof(dir_path), "%s/packet_%02d_%s", ctx->output_dir,
+                   ctx->packet_index, po32_tag_name(packet->tag_code));
+  if (n < 0 || (size_t)n >= sizeof(dir_path) || mkdir(dir_path, 0777) != 0 ||
+      !write_binary_file(dir_path, "payload.bin", packet->payload, packet->payload_len))
     return 1;
-  }
-
-  (void)snprintf(payload_path, sizeof(payload_path), "%s/payload.bin", dir_path);
-  if (!write_binary_file(payload_path, packet->payload, packet->payload_len)) {
+  FILE *fp = open_output_file(dir_path, "packet.txt");
+  if (!fp)
     return 1;
-  }
-
-  (void)snprintf(info_path, sizeof(info_path), "%s/packet.txt", dir_path);
-  fp = fopen(info_path, "w");
-  if (fp == NULL) {
-    return 1;
-  }
 
   fprintf(fp, "tag=%s\n", po32_tag_name(packet->tag_code));
   fprintf(fp, "tag_code=0x%04x\n", packet->tag_code);
@@ -314,9 +302,8 @@ static int dump_packet(const po32_packet_t *packet, void *user) {
       write_reset_fields(fp, &decoded);
     }
   } else if (packet->tag_code == PO32_TAG_STATE) {
-    po32_state_packet_t decoded;
-    if (po32_packet_decode(packet->tag_code, packet->payload, packet->payload_len, &decoded) ==
-        PO32_OK) {
+    po32_state_raw_t decoded;
+    if (po32_state_raw_decode(packet->payload, packet->payload_len, &decoded) == PO32_OK) {
       write_state_fields(fp, &decoded);
       write_state_summary(ctx->pattern_summary_fp, ctx->packet_index, &decoded);
     }
@@ -329,98 +316,73 @@ static int dump_packet(const po32_packet_t *packet, void *user) {
     }
   }
 
-  fclose(fp);
-  return 0;
+  ctx->failed = !finish_output_file(fp);
+  return ctx->failed;
+}
+
+static int export_frame(const char *dir, const uint8_t *frame, size_t frame_len,
+                        const wav_data_t *wav, const po32_decode_result_t *result) {
+  packet_dump_ctx_t dump_ctx = {.output_dir = dir};
+  po32_final_tail_t tail;
+  if (frame_len < PO32_PREAMBLE_BYTES + PO32_FINAL_TAIL_BYTES ||
+      !write_binary_file(dir, "frame.bin", frame, frame_len) ||
+      !write_binary_file(dir, "body.bin", frame + PO32_PREAMBLE_BYTES,
+                         frame_len - PO32_PREAMBLE_BYTES - PO32_FINAL_TAIL_BYTES))
+    return 0;
+
+  dump_ctx.pattern_summary_fp = open_output_file(dir, "pattern_summary.txt");
+  if (!dump_ctx.pattern_summary_fp)
+    return 0;
+  po32_status_t status = po32_frame_parse(frame, frame_len, dump_packet, &dump_ctx, &tail);
+  if (!finish_output_file(dump_ctx.pattern_summary_fp) || status != PO32_OK || dump_ctx.failed)
+    return 0;
+
+  FILE *summary = open_output_file(dir, "summary.txt");
+  if (!summary)
+    return 0;
+  fprintf(summary,
+          "sample_rate=%u\nsample_count=%zu\npacket_count=%d\ndone=%d\n"
+          "frame_len=%zu\nfinal_tail_state=0x%04x\n",
+          wav->sample_rate, wav->sample_count, result->packet_count, result->done, frame_len,
+          tail.final_state);
+  return finish_output_file(summary);
 }
 
 int main(int argc, char **argv) {
   wav_data_t wav;
-  uint8_t *frame = NULL;
   size_t frame_len = 0u;
-  packet_dump_ctx_t dump_ctx;
   po32_decode_result_t result;
-  po32_final_tail_t tail;
-  char summary_path[512];
-  char pattern_summary_path[512];
-  FILE *summary_fp;
-  FILE *pattern_summary_fp;
-
+  int rc = 1;
   if (argc != 3) {
-    fprintf(stderr, "usage: %s <input.wav> <output_dir>\n", argv[0]);
+    fprintf(stderr, "usage: %s <input.wav> <new_output_dir>\n", argv[0]);
     return 64;
   }
-
   if (!decode_wav(argv[1], &wav)) {
     fprintf(stderr, "failed to decode wav: %s\n", argv[1]);
     return 1;
   }
-  if (!ensure_directory(argv[2])) {
-    fprintf(stderr, "failed to create output dir: %s\n", argv[2]);
-    free(wav.samples);
-    return 1;
-  }
-
-  frame = (uint8_t *)malloc(65536u);
-  if (frame == NULL) {
-    free(wav.samples);
-    return 1;
-  }
-
+  uint8_t *frame = (uint8_t *)malloc(65536u);
+  if (!frame)
+    goto cleanup;
   if (po32_decode_f32(wav.samples, wav.sample_count, (float)wav.sample_rate, &result, frame, 65536u,
                       &frame_len) != PO32_OK) {
     fprintf(stderr, "po32_decode_f32 failed\n");
-    free(wav.samples);
-    free(frame);
-    return 2;
+    rc = 2;
+    goto cleanup;
   }
-
-  {
-    char frame_path[512];
-    char body_path[512];
-    (void)snprintf(frame_path, sizeof(frame_path), "%s/frame.bin", argv[2]);
-    (void)snprintf(body_path, sizeof(body_path), "%s/body.bin", argv[2]);
-    if (!write_binary_file(frame_path, frame, frame_len)) {
-      free(wav.samples);
-      free(frame);
-      return 1;
-    }
-    if (frame_len >= PO32_PREAMBLE_BYTES + PO32_FINAL_TAIL_BYTES) {
-      (void)write_binary_file(body_path, frame + PO32_PREAMBLE_BYTES,
-                              frame_len - PO32_PREAMBLE_BYTES - PO32_FINAL_TAIL_BYTES);
-    }
+  if (mkdir(argv[2], 0777) != 0) {
+    fprintf(stderr, "cannot create new output directory: %s\n", argv[2]);
+    goto cleanup;
   }
-
-  dump_ctx.output_dir = argv[2];
-  dump_ctx.packet_index = 0;
-  (void)snprintf(pattern_summary_path, sizeof(pattern_summary_path), "%s/pattern_summary.txt",
-                 argv[2]);
-  pattern_summary_fp = fopen(pattern_summary_path, "w");
-  dump_ctx.pattern_summary_fp = pattern_summary_fp;
-  if (po32_frame_parse(frame, frame_len, dump_packet, &dump_ctx, &tail) != PO32_OK) {
-    if (pattern_summary_fp != NULL)
-      fclose(pattern_summary_fp);
-    free(wav.samples);
-    free(frame);
-    return 3;
+  if (!export_frame(argv[2], frame, frame_len, &wav, &result)) {
+    fprintf(stderr, "failed to export capture, incomplete output in %s\n", argv[2]);
+    rc = 3;
+    goto cleanup;
   }
-  if (pattern_summary_fp != NULL) {
-    fclose(pattern_summary_fp);
-  }
-
-  (void)snprintf(summary_path, sizeof(summary_path), "%s/summary.txt", argv[2]);
-  summary_fp = fopen(summary_path, "w");
-  if (summary_fp != NULL) {
-    fprintf(summary_fp, "sample_rate=%u\n", wav.sample_rate);
-    fprintf(summary_fp, "sample_count=%zu\n", wav.sample_count);
-    fprintf(summary_fp, "packet_count=%d\n", result.packet_count);
-    fprintf(summary_fp, "done=%d\n", result.done);
-    fprintf(summary_fp, "frame_len=%zu\n", frame_len);
-    fprintf(summary_fp, "final_tail_state=0x%04x\n", tail.final_state);
-    fclose(summary_fp);
-  }
-
   printf("decoded packets=%d frame_len=%zu output=%s\n", result.packet_count, frame_len, argv[2]);
+  rc = 0;
+cleanup:
   free(wav.samples);
   free(frame);
-  return 0;
+  return rc;
 }

@@ -651,6 +651,8 @@ static void test_voice_streaming_matches_oneshot(void) {
   params.EQGain = 0.7f;
   params.Level = 0.836f;
   assert_voice_matches_oneshot(&params, 100, 0.5f, 256u);
+  params.DistAmt = 0.1f;
+  assert_voice_matches_oneshot(&params, 100, 0.5f, 64u);
 
   memset(&params, 0, sizeof(params));
   params.OscWave = 0.0f;

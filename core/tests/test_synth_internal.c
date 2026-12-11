@@ -31,6 +31,11 @@ static void test_lut_functions(void) {
   assert(value > 1.0e30f);
   value = po32_lut_exp2f(0.0f);
   assert(abs_diff(value, 1.0f) < 0.001f);
+  /* Just below zero, the fractional table coordinate can round to 1024. */
+  float before_endpoint = po32_lut_exp2f(-1.0e-7f);
+  value = po32_lut_exp2f(-1.0e-8f);
+  assert(value >= before_endpoint);
+  assert(value <= 1.0f && 1.0f - value <= FLT_EPSILON);
   value = po32_lut_log2f(0.0f);
   assert(value == -126.0f);
   value = po32_lut_log2f(1.0f);
@@ -176,6 +181,27 @@ static void test_normalised_control_reference_points(void) {
   assert(abs_diff(v.level / synth_level_gain(p.Level), 1.0f) < 0.0001f);
 }
 
+static void test_slow_pitch_decay(void) {
+  static const uint32_t rates[] = {44100u, 48000u, 96000u};
+  po32_patch_params_t params = {.ModAmt = 0.75f, .OscDcy = 0.9f, .Level = 0.8f};
+  float samples[24000];
+  /* Codes 1..4 take at least 5600 s to decay to 0.001. The envelope
+   * should barely change in a quarter second at any of these rates. */
+  for (size_t i = 0; i < sizeof(rates) / sizeof(rates[0]); ++i) {
+    float previous = 1.0f;
+    for (unsigned code = 1u; code <= 4u; ++code) {
+      po32_synth_voice_t voice;
+      size_t made;
+      params.ModRate = (float)code / 65535.0f;
+      po32_synth_voice_init(&voice, rates[i], &params, 127, 1.0f);
+      po32_status_t status = po32_synth_voice_render_f32(&voice, samples, rates[i] / 4u, &made);
+      assert(status == PO32_OK && made == rates[i] / 4u);
+      assert(voice.mod_env_v >= 0.998f && voice.mod_env_v <= previous);
+      previous = voice.mod_env_v;
+    }
+  }
+}
+
 static void test_parameter_map_clamping(void) {
   assert(po32_param_clamp01(-0.5f) == 0.0f);
   assert(po32_param_clamp01(0.0f) == 0.0f);
@@ -243,6 +269,7 @@ static void test_sine_modulation_stays_constant_across_long_renders(void) {
 int main(void) {
   test_normalised_control_reference_points();
   test_parameter_map_clamping();
+  test_slow_pitch_decay();
   test_sine_modulation_stays_constant_across_long_renders();
   test_lut_functions();
   test_synth_helper_functions();

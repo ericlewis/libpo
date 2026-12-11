@@ -110,7 +110,7 @@ static size_t test_load(const char *path, uint8_t *out, size_t capacity) {
 static uint32_t test_u32(const uint8_t *p) {
   return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
-static void test_speech_fixture(size_t first, size_t second) {
+static void test_speech_fixture(size_t first, size_t second, uint8_t empty_fps) {
   uint8_t header[9] = {2, 0, 1, 80, 140, 1, 2, 3, 4};
   const uint8_t record[45] = {0, 0, 20, 0};
   test_start_frame();
@@ -124,6 +124,7 @@ static void test_speech_fixture(size_t first, size_t second) {
   test_packet(0x29a1, NULL, 0);
   header[0] = 5;
   header[2] = 0;
+  header[3] = empty_fps;
   test_packet(0xdc32, header, sizeof(header));
   test_packet(0x29a1, NULL, 0);
   test_packet(0x71c3, NULL, 0);
@@ -133,7 +134,7 @@ static void test_split_speech_records(const char *root) {
   uint8_t data[1024];
   size_t n;
   int ok;
-  test_speech_fixture(13, 31);
+  test_speech_fixture(13, 31, 80);
   test_path(output, sizeof(output), root, "split-record");
   ok = d35_write_outputs(output, test_frame, test_length, 48000, PO_STEREO_CHANNEL_NORMAL,
                          PO35_SYNTH_BANK_HIGH);
@@ -142,7 +143,7 @@ static void test_split_speech_records(const char *root) {
   n = test_load(path, data, sizeof(data));
   assert(n == 44 && data[2] == 20);
   for (size_t second = 30; second <= 32; second += 2) {
-    test_speech_fixture(13, second);
+    test_speech_fixture(13, second, 80);
     test_path(output, sizeof(output), root, "invalid-split");
     ok = d35_write_outputs(output, test_frame, test_length, 48000, PO_STEREO_CHANNEL_NORMAL,
                            PO35_SYNTH_BANK_HIGH);
@@ -151,17 +152,20 @@ static void test_split_speech_records(const char *root) {
 }
 static void test_empty_speech_slots(const char *root) {
   char output[1024], path[1024];
-  uint8_t data[4096];
+  uint8_t data[8192];
   size_t n;
   int ok;
-  test_speech_fixture(44, 0);
+  test_speech_fixture(44, 0, 0);
   test_path(output, sizeof(output), root, "empty-slot");
   ok = d35_write_outputs(output, test_frame, test_length, 48000, PO_STEREO_CHANNEL_NORMAL,
                          PO35_SYNTH_BANK_HIGH);
   assert(ok);
+  test_path(path, sizeof(path), output, "frame.bin");
+  n = test_load(path, data, sizeof(data));
+  assert(n == test_length && !memcmp(data, test_frame, test_length));
   test_path(path, sizeof(path), output, "speech-05-header.bin");
   n = test_load(path, data, sizeof(data));
-  assert(n == 9 && data[0] == 5 && data[1] == 0 && data[2] == 0 && data[8] == 4);
+  assert(n == 9 && data[0] == 5 && data[1] == 0 && data[2] == 0 && data[3] == 0 && data[8] == 4);
   test_path(path, sizeof(path), output, "speech-05.bin");
   n = test_load(path, data, sizeof(data));
   assert(n == 0);
@@ -176,7 +180,7 @@ static void test_empty_speech_slots(const char *root) {
   assert(strstr((char *)data, "speech_groups=2\n"));
   assert(strstr((char *)data, "speech_audio_files=1\n"));
 
-  test_speech_fixture(0, 0);
+  test_speech_fixture(0, 0, 80);
   test_path(output, sizeof(output), root, "all-empty-slots");
   ok = d35_write_outputs(output, test_frame, test_length, 48000, PO_STEREO_CHANNEL_NORMAL,
                          PO35_SYNTH_BANK_HIGH);

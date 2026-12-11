@@ -392,6 +392,11 @@ static void test_roundtrip_and_decode_errors(void) {
     assert(!ok && !wire && !length && failures[IO_ALLOC].calls == 3);
   }
   reset();
+  ok = po_capture_scan_init(NULL, &capture, PO_STEREO_CHANNEL_NORMAL);
+  assert(!ok && !failures[IO_ALLOC].calls);
+  ok = po_capture_decode_for_family(&capture, PO_STEREO_CHANNEL_NORMAL, (po_frame_family_t)99,
+                                    &wire, &length);
+  assert(!ok && !wire && !length && !failures[IO_ALLOC].calls);
   ok = po_capture_decode(&capture, (po_stereo_channel_order_t)99, &wire, &length);
   assert(!ok && !wire && !length);
   ok = po_capture_decode(&capture, PO_STEREO_CHANNEL_NORMAL, NULL, &length);
@@ -822,9 +827,11 @@ static void test_capture_doctor(void) {
   assert(po33_write_transfer_wav("doctor-po33.wav", frame33, frame33_size, 48000));
   assert(po35_write_transfer_wav("doctor-po35.wav", frame35, frame35_size, 48000));
 
+  reset();
   rc = doctor_run_cli(po_capture_doctor_example_main, 2, po33_text, stdout_text,
                       sizeof(stdout_text), stderr_text, sizeof(stderr_text));
   assert(rc == 0 && stderr_text[0] == '\0');
+  assert(failures[IO_FOPEN].calls == 1 && failures[IO_READ].calls == 1);
   assert(
       strstr(stdout_text, "capture status=ok format=pcm16 channels=2 sample_rate=48000 frames=") ==
       stdout_text);
@@ -872,6 +879,49 @@ static void test_capture_doctor(void) {
   assert(strstr(stdout_text,
                 "candidate channel_order=normal transport=recovered recovered_bytes=") != NULL);
   assert(strstr(stdout_text, "  po33 parser=frame complete=no") != NULL);
+
+  /* A damaged first attempt must remain visible alongside a valid retry. */
+  uint8_t *a, *b;
+  size_t na, nb;
+  doctor_load_file("doctor-corrupt.wav", &a, &na);
+  doctor_load_file("doctor-po33.wav", &b, &nb);
+  assert(na > 44 && nb > 44);
+  size_t total = na + nb - 44;
+  uint8_t *joined = malloc(total);
+  assert(joined);
+  memcpy(joined, a, na);
+  memcpy(joined + na, b + 44, nb - 44);
+  wav_le32(joined + 4, (uint32_t)total - 8);
+  wav_le32(joined + 40, (uint32_t)total - 44);
+  save("doctor-retry.wav", joined, total);
+  free(joined);
+  free(a);
+  free(b);
+
+  char *scan[] = {"po_capture_doctor", "--scan", "doctor-retry.wav", NULL};
+  rc = doctor_run_cli(po_capture_doctor_example_main, 3, scan, stdout_text, sizeof(stdout_text),
+                      stderr_text, sizeof(stderr_text));
+  assert(rc == 0 && !stderr_text[0]);
+  const char *failed = strstr(stdout_text, "po33 parser=frame complete=no");
+  const char *complete = strstr(stdout_text, "po33 parser=ok complete=yes");
+  assert(failed && complete && failed < complete);
+  assert(doctor_count_text(stdout_text, "candidate channel_order=normal") == 2);
+  assert(doctor_count_text(stdout_text, "candidate channel_order=swapped") == 1);
+  assert(doctor_count_text(stdout_text, "selection=none") == 1);
+
+  doctor_swap_pcm16_stereo("doctor-retry.wav", "doctor-swapped-retry.wav");
+  char *scan_json[] = {"po_capture_doctor", "--json", "--scan", "doctor-swapped-retry.wav", NULL};
+  rc = doctor_run_cli(po_capture_doctor_example_main, 4, scan_json, stdout_text,
+                      sizeof(stdout_text), stderr_text, sizeof(stderr_text));
+  assert(rc == 0 && !stderr_text[0]);
+  assert(doctor_count_text(stdout_text, "\"channel_order\":\"normal\"") == 1);
+  assert(doctor_count_text(stdout_text, "\"channel_order\":\"swapped\"") == 2);
+  assert(doctor_count_text(stdout_text, "\"complete\":true") == 1);
+  assert(strstr(stdout_text, "\"selection\":\"none\""));
+  scan_json[1] = "--scan";
+  rc = doctor_run_cli(po_capture_doctor_example_main, 4, scan_json, stdout_text,
+                      sizeof(stdout_text), stderr_text, sizeof(stderr_text));
+  assert(rc == 2 && strstr(stderr_text, "Usage:"));
 
   save("doctor-malformed.wav", "not a WAV", sizeof("not a WAV") - 1u);
   rc = doctor_run_cli(po_capture_doctor_example_main, 2, malformed_text, stdout_text,

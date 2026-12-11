@@ -48,6 +48,7 @@ cmake --build build
 ./build/core/po_diff --family po33 before/frame.bin after/frame.bin
 ./build/core/po_capture_doctor input.wav
 ./build/core/po_capture_doctor --json input.wav
+./build/core/po_capture_doctor --scan input.wav
 ./build/core/po_transfer_verify --family po33 decoded-po33/frame.bin readback.wav
 ./build/core/po33_pool_manifest decoded-po33/frame.bin
 ./build/core/po35_transfer_manifest decoded-po35/frame.bin
@@ -89,7 +90,15 @@ does not establish hardware acceptance.
 The PO-32 decoder accepts PCM16/24/32 and IEEE float32 WAV, including extensible
 WAV, and averages its input channels to mono. Select the relevant input channel
 before decoding a multichannel recording if averaging would cancel or obscure
-the modem signal.
+the modem signal. The state report in `packet.txt` and `pattern_summary.txt`
+includes the full chain, including repeated patterns and chains longer than
+the legacy 16-entry packet type can hold.
+
+Use a new output directory for each PO-32 decode. The CLI now refuses existing
+directories to prevent overwrites and stale packet files. It creates the
+directory after decoding and exits with an error if any export fails. In that
+case the directory may contain partial files. Keep the original WAV and retry
+with a fresh directory.
 
 ### Stereo Capture Input
 
@@ -114,27 +123,30 @@ you need a later complete bank instead of the first one.
 ### Capture Diagnosis
 
 `po_capture_doctor` reads one valid stereo capture and reports its source WAV
-sample format, sample rate and frame count. It then runs the existing one-shot
-receiver once with normal channel order and once with swapped order. For every
+sample format, sample rate and frame count. It recovers timing once and checks
+both channel orders, exchanging the two channel fields in each symbol. For every
 recovered wire span it reports both the PO-33 and PO-35 parser outcomes,
 including completion; when the receiver returns no wire span, the family
 parsers are explicitly `not-run`. Text is the default; `--json` emits the same
 ordered candidate results as JSON.
 
-The command writes no decoded frame and always reports `selection=none`. It
-does not scan or stitch transfers, repair bytes, infer a model family, or
-choose between candidates. `transport=not-recovered` means only that the
-hosted receiver did not return a wire span; it does not assign a waveform
-failure cause. A readable capture produces a diagnostic even if no candidate
-completes; an unreadable or unsupported WAV returns status 1 after its short
-diagnostic.
+By default the doctor inspects one raw span per order. Use `--scan` to list all
+preamble matches in capture order within each channel order, including failed
+attempts before a successful retry. Combine it with `--json` for the same
+candidate array with one entry per match. A channel order with no preamble
+still contributes one `not-recovered` entry. Each span runs to the end of
+the capture, so trailing bytes can include later attempts.
+
+The doctor never selects a frame, combines attempts, or writes a backup.
+A readable recording with no recovered transfer is a successful diagnostic.
+Unreadable inputs and processing failures return status 1.
 
 ### Transfer Readback Verification
 
 `po_transfer_verify` compares one explicit, complete raw reference frame with
 one readable stereo capture. Select `--family po33` or `--family po35`; the
-command demodulates normal and swapped channel order separately and reports
-both candidates. For each order it selects the first complete checksum-valid
+command demodulates once, checks normal and swapped channel order independently
+and reports both candidates. For each order it selects the first complete checksum-valid
 frame of the requested family. If none completes, it retains the first preamble
 candidate for parser diagnostics. It does not repair bytes, stitch transfers,
 infer a family, or choose a channel order. Selection never depends on matching

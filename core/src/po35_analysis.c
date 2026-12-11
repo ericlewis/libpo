@@ -178,9 +178,9 @@ static int lpc_fit_coordinate(const double *covariance, double *reflection, uint
 }
 
 static void fit_high_bank(po35_analysis_workspace_t *w, const double *expanded, uint8_t *out) {
-  /* The frame RMS and both input windows have already been extracted. native
-   * is dead until the next frame, so these 217 doubles do not grow the ABI or
-   * stack. native[0..30] may contain expanded; setup's window/decimator survive. */
+  /* Both input windows are extracted. Only native[0..247] is scratch here,
+   * including expanded at [0..30]. The next frame reuses samples from index
+   * 300 or later, even at the shortest hop (80 fps). */
   double *target = w->native + 31, *covariance = w->native + 62;
   double *reflection = w->native + 93, *scratch = w->native + 124;
   uint8_t candidate[30];
@@ -289,10 +289,16 @@ static double pitch(po35_analysis_workspace_t *w, double *periodicity) {
   window_signal(w, w->high, 1024);
   for (i = 0; i < 1024; ++i)
     r0 += w->filtered[i] * w->filtered[i];
+  /* Accumulate independent lags together, keeping each sum in sample order. */
+  for (lag = 23; lag < 800; ++lag)
+    w->pitch_correlation[lag] = 0.0;
+  for (i = 23; i < 1024; ++i) {
+    unsigned stop = i < 799 ? i : 799;
+    for (lag = 23; lag <= stop; ++lag)
+      w->pitch_correlation[lag] += w->filtered[i] * w->filtered[i - lag];
+  }
   for (lag = 23; lag < 800; ++lag) {
-    double cross = 0.0, f = (double)lag / 1024.0;
-    for (i = lag; i < 1024; ++i)
-      cross += w->filtered[i] * w->filtered[i - lag];
+    double cross = w->pitch_correlation[lag], f = (double)lag / 1024.0;
     w->pitch_correlation[lag] =
         1.4 * cross / (0.4 + 0.995899140835 * po_math_exp2(-11.524889946 * f * f / PO_MATH_LN2));
   }
@@ -379,14 +385,21 @@ po_status_t po35_analysis_encode_f32(po35_analysis_workspace_t *w, const float *
   if (!required)
     return PO_OK;
   setup(w, rate);
+  /* All supported frame rates divide the 24 kHz clock exactly. */
+  const size_t hop = 24000u / fps;
+  const size_t window = sizeof(w->native) / sizeof(w->native[0]);
   for (frame = 0; frame < required / 44u; ++frame) {
-    size_t start = frame * 24000u / fps, end = (frame + 1u) * 24000u / fps;
+    size_t start = frame * hop, end = start + hop;
     size_t center = (start + end) / 2u;
     uint8_t *r = records + frame * 44u;
     double energy = 0.0, mean = 0.0, periodicity, frequency, rms;
     int q, unvoiced;
-    /* Union of the two analysis windows and the widest (20 fps) RMS window. */
-    for (i = 0; i < 1672; ++i)
+    /* Reuse the overlapping tail of the previous window. Copying forward
+     * discards the scratch area used by fit_high_bank before resampling. */
+    size_t keep = frame ? window - hop : 0;
+    for (i = 0; i < keep; ++i)
+      w->native[i] = w->native[i + hop];
+    for (; i < window; ++i)
       w->native[i] = native_sample(w, pcm, count, rate, (int64_t)center + (int64_t)i - 1072);
     for (i = start; i < end; ++i)
       mean += w->native[i + 1072 - center];

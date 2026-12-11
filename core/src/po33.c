@@ -2,24 +2,16 @@
 #include "po_wire_internal.h"
 
 uint8_t po33_sample_encode(int16_t sample) {
-  int32_t magnitude = sample < 0 ? -(int32_t)sample : (int32_t)sample;
-  unsigned int lo = 0u, hi = 127u;
-  while (lo < hi) {
-    unsigned int mid = lo + (hi - lo) / 2u;
-    if ((int32_t)po33_sample_decode((uint8_t)mid) < magnitude)
-      lo = mid + 1u;
-    else
-      hi = mid;
-  }
-  if (lo != 0u) {
-    int32_t upper = po33_sample_decode((uint8_t)lo);
-    int32_t lower = po33_sample_decode((uint8_t)(lo - 1u));
-    if (magnitude - lower <= upper - magnitude)
-      --lo;
-  }
-  if (lo == 0u)
-    return 0u;
-  return (uint8_t)(sample < 0 ? 255u - lo : lo);
+  uint32_t biased = (sample < 0 ? -(int32_t)sample : (int32_t)sample) + 132u;
+  /* Adjacent segments meet halfway between 252 and 264, scaled by 2^segment.
+   * A strict comparison breaks midpoint ties toward zero. */
+  unsigned segment = (biased > 258u) + (biased > 516u) + (biased > 1032u) + (biased > 2064u) +
+                     (biased > 4128u) + (biased > 8256u) + (biased > 16512u);
+  /* The 16 levels start at 132 and are spaced by 8 before scaling. Subtract
+   * one to round exact midpoints down, then saturate at the last level. */
+  unsigned index = ((biased - 1u) >> (segment + 3u)) - 16u;
+  unsigned code = (segment << 4u) + (index > 15u ? 15u : index);
+  return (uint8_t)(sample < 0 && code ? 255u - code : code);
 }
 
 /* Call only after checking the complete packet fits. */
