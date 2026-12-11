@@ -2234,6 +2234,63 @@ static void test_streaming_callback_stop_is_terminal(void) {
   free(samples);
 }
 
+/* The first attempt delivers one complete RESET but lacks its final tail.
+ * The valid retry may have no packets at all. */
+static void test_decode_discards_interrupted_attempt(void) {
+  static const uint32_t rates[] = {44100u, 48000u};
+  uint8_t first[256], retry[256], decoded[256];
+  po32_builder_t builder;
+  const uint8_t reset1 = 0x30u, reset2 = 0x31u;
+  po32_builder_init(&builder, first, sizeof(first));
+  po32_status_t status = po32_builder_append_packet(&builder, PO32_TAG_RESET, &reset1, 1u, NULL);
+  assert(status == PO32_OK);
+  size_t first_len = builder.length;
+
+  for (int packets = 0; packets <= 1; ++packets) {
+    size_t retry_len;
+    po32_builder_init(&builder, retry, sizeof(retry));
+    if (packets) {
+      status = po32_builder_append_packet(&builder, PO32_TAG_RESET, &reset2, 1u, NULL);
+      assert(status == PO32_OK);
+    }
+    status = po32_builder_finish(&builder, &retry_len);
+    assert(status == PO32_OK);
+
+    for (size_t i = 0; i < sizeof(rates) / sizeof(rates[0]); ++i) {
+      uint32_t rate = rates[i];
+      size_t first_samples = po32_render_sample_count(first_len, rate);
+      size_t retry_samples = po32_render_sample_count(retry_len, rate);
+      size_t gap = i ? 512u : 0u;
+      size_t total = first_samples + gap + retry_samples;
+      float *samples = calloc(total, sizeof(*samples));
+      assert(samples);
+      status = po32_render_dpsk_f32(first, first_len, rate, samples, first_samples);
+      assert(status == PO32_OK);
+      status = po32_render_dpsk_f32(retry, retry_len, rate, samples + first_samples + gap,
+                                    retry_samples);
+      assert(status == PO32_OK);
+
+      /* Streaming callbacks still see the validated prefix from each attempt. */
+      int delivered = 0;
+      po32_demodulator_t demod;
+      po32_demodulator_init(&demod, (float)rate);
+      status = po32_demodulator_push(&demod, samples, total, streaming_demod_collect, &delivered);
+      assert(status == PO32_OK);
+      po32_demodulator_flush(&demod, streaming_demod_collect, &delivered);
+      assert(delivered == 1 + packets && po32_demodulator_done(&demod));
+      assert(po32_demodulator_packet_count(&demod) == packets);
+
+      po32_decode_result_t result;
+      size_t length;
+      status =
+          po32_decode_f32(samples, total, (float)rate, &result, decoded, sizeof(decoded), &length);
+      free(samples);
+      assert(status == PO32_OK && result.done && result.packet_count == packets);
+      assert(length == retry_len && memcmp(decoded, retry, length) == 0);
+    }
+  }
+}
+
 static void test_decode_rejects_truncated_audio(void) {
   /* Flush resolves a pending symbol from its accumulated window. If the audio
      stops mid-symbol that window is only partly there, and deciding anyway
@@ -2319,6 +2376,7 @@ int main(void) {
   test_long_frame_decodes_without_trailing_silence();
   test_demodulator_survives_non_finite_samples();
   test_decode_rejects_truncated_audio();
+  test_decode_discards_interrupted_attempt();
 
   printf("core tests passed\n");
   return 0;
