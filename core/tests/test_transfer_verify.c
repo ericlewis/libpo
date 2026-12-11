@@ -41,8 +41,8 @@ static void verify_write_le32(uint8_t *out, uint32_t value) {
     out[index] = (uint8_t)(value >> (8u * index));
 }
 
-static void verify_write_raw_transfer_wav(const char *path, const uint8_t *wire,
-                                          size_t wire_bytes) {
+static void verify_write_raw_transfer_wav_at_rate(const char *path, const uint8_t *wire,
+                                                  size_t wire_bytes, uint32_t rate) {
   po_stereo_modulator_t modulator;
   uint8_t header[44] = {0};
   uint8_t pcm[4096];
@@ -53,7 +53,7 @@ static void verify_write_raw_transfer_wav(const char *path, const uint8_t *wire,
   size_t written;
   int status;
 
-  assert(po_stereo_modulator_init(&modulator, wire, wire_bytes, 48000u) == PO_OK);
+  assert(po_stereo_modulator_init(&modulator, wire, wire_bytes, rate) == PO_OK);
   frames = po_stereo_modulator_remaining(&modulator);
   assert(frames <= (UINT32_MAX - 36u) / 4u);
   memcpy(header, "RIFF", 4u);
@@ -62,8 +62,8 @@ static void verify_write_raw_transfer_wav(const char *path, const uint8_t *wire,
   verify_write_le32(header + 16u, 16u);
   verify_write_le16(header + 20u, 1u);
   verify_write_le16(header + 22u, 2u);
-  verify_write_le32(header + 24u, 48000u);
-  verify_write_le32(header + 28u, 192000u);
+  verify_write_le32(header + 24u, rate);
+  verify_write_le32(header + 28u, rate * 4u);
   verify_write_le16(header + 32u, 4u);
   verify_write_le16(header + 34u, 16u);
   memcpy(header + 36u, "data", 4u);
@@ -85,6 +85,11 @@ static void verify_write_raw_transfer_wav(const char *path, const uint8_t *wire,
   }
   status = fclose(file);
   assert(status == 0);
+}
+
+static void verify_write_raw_transfer_wav(const char *path, const uint8_t *wire,
+                                          size_t wire_bytes) {
+  verify_write_raw_transfer_wav_at_rate(path, wire, wire_bytes, 48000u);
 }
 
 static size_t verify_frame(uint8_t *frame, size_t capacity, uint8_t value) {
@@ -272,11 +277,11 @@ static void test_transfer_verification(void) {
       strstr(stdout_text, "verification=not-exact matches=0") != NULL);
 }
 
-static void test_repeated_transfers(void) {
+static void test_repeated_transfers_at_rate(uint32_t rate) {
   uint8_t first[8192], second[8192];
   char stdout_text[2048], stderr_text[1024];
   for (unsigned family = 0; family < 2; ++family) {
-    for (unsigned kind = 0; kind < 4; ++kind) {
+    for (unsigned kind = 0; kind < 5; ++kind) {
       size_t first_size = family ? verify_frame35(first, sizeof(first), 0x60)
                                  : verify_frame(first, sizeof(first), 0x60);
       size_t second_size = family ? verify_frame35(second, sizeof(second), 0x50)
@@ -284,15 +289,17 @@ static void test_repeated_transfers(void) {
       char *args[] = {"po_transfer_verify",  "--family",  family ? "po35" : "po33",
                       "retry-reference.bin", "retry.wav", NULL};
       uint8_t *a = NULL, *b = NULL, *joined;
-      size_t a_size, b_size, joined_size, gap = 4800u * 4u;
+      size_t a_size, b_size, joined_size, gap = (size_t)(rate / 10u) * 4u;
       verify_save("retry-reference.bin", second, second_size);
       if (kind == 1)
         first[first_size - 1u] ^= 1u; /* Corrupt terminal checksum. */
       if (kind == 3)                  /* Complete frame of the other family must also be skipped. */
         first_size = family ? verify_frame(first, sizeof(first), 0x60)
                             : verify_frame35(first, sizeof(first), 0x60);
-      verify_write_raw_transfer_wav("retry-first.wav", first, first_size - (kind == 0 ? 5u : 0u));
-      verify_write_raw_transfer_wav("retry-second.wav", second, second_size);
+      verify_write_raw_transfer_wav_at_rate("retry-first.wav", first,
+                                            first_size - (kind == 0 || kind == 4 ? 5u : 0u), rate);
+      verify_write_raw_transfer_wav_at_rate("retry-second.wav", second,
+                                            second_size - (kind == 4 ? 5u : 0u), rate);
       assert(po_frame_read_file("retry-first.wav", &a, &a_size));
       assert(po_frame_read_file("retry-second.wav", &b, &b_size));
       assert(a_size >= 44u && b_size >= 44u);
@@ -312,14 +319,31 @@ static void test_repeated_transfers(void) {
           verify_swap_pcm16_stereo("retry.wav", "retry-swapped.wav");
           args[4] = "retry-swapped.wav";
         }
-        assert(verify_run_cli(5, args, stdout_text, sizeof(stdout_text), stderr_text,
-                              sizeof(stderr_text)) == (kind == 2 ? 1 : 0));
-        /* Never skip a complete but different bank to find a matching reference. */
-        assert(strstr(stdout_text, kind == 2 ? "parser=complete exact=no"
-                                             : "parser=complete exact=yes") != NULL);
+        int expected = kind == 2 || kind == 4 ? 1 : 0;
+        int result = verify_run_cli(5, args, stdout_text, sizeof(stdout_text), stderr_text,
+                                    sizeof(stderr_text));
+        if (result != expected)
+          fprintf(stderr, "rate=%u family=%u kind=%u swapped=%u: %s%s\n", rate, family, kind,
+                  swapped, stdout_text, stderr_text);
+        assert(result == expected);
+        if (kind == 4) {
+          /* Two incomplete attempts must not be stitched into a valid frame. */
+          assert(strstr(stdout_text, "parser=complete") == NULL);
+          assert(strstr(stdout_text, "verification=not-exact matches=0") != NULL);
+        } else {
+          /* Never skip a complete but different bank to find a matching reference. */
+          assert(strstr(stdout_text, kind == 2 ? "parser=complete exact=no"
+                                               : "parser=complete exact=yes") != NULL);
+        }
       }
     }
   }
+}
+
+static void test_repeated_transfers(void) {
+  const uint32_t rates[] = {44100u, 48000u, 96000u};
+  for (size_t i = 0; i < sizeof(rates) / sizeof(rates[0]); ++i)
+    test_repeated_transfers_at_rate(rates[i]);
 }
 
 static void test_frame_file_reader(void) {
