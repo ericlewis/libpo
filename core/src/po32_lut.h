@@ -101,7 +101,6 @@ static inline float po32_lut_exp2f(float x) {
 
   frac_scaled = (x - (float)int_part) * (float)PO32_EXP2_TABLE_SIZE;
   i0 = (int)frac_scaled;
-  frac = frac_scaled - (float)i0;
 
   if (i0 >= PO32_EXP2_TABLE_SIZE - 1) {
     i0 = PO32_EXP2_TABLE_SIZE - 1;
@@ -112,6 +111,9 @@ static inline float po32_lut_exp2f(float x) {
     b = po32_exp2_frac_table[i0 + 1];
   }
 
+  /* A tiny negative x can round the table coordinate up to its upper
+   * endpoint. Compute the weight from the clamped index so it reaches 1. */
+  frac = frac_scaled - (float)i0;
   result.u = (uint32_t)(int_part + 127) << 23;
   return (a + frac * (b - a)) * result.f;
 }
