@@ -26,8 +26,9 @@ typedef struct po_capture {
 int po_capture_read(const char *path, po_capture_t *out);
 /* As above, with a static source encoding name on success, NULL on failure. */
 int po_capture_read_format(const char *path, po_capture_t *out, const char **encoding);
-/* Hosted scanner. Initialize once for a recording and destroy after both
- * orders. Copy first for chronological iteration. Finish all iterations before
+/* Hosted scanner. Initialize an empty scanner once per recording and destroy
+ * after both orders. Use only initialized scanners for searches and swaps.
+ * Copy first for chronological iteration. Finish all iterations before
  * swapping. The next search overwrites the borrowed wire buffer. */
 typedef struct po_capture_scan {
   po_stereo_candidates_t first;

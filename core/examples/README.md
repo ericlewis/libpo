@@ -48,6 +48,7 @@ cmake --build build
 ./build/core/po_diff --family po33 before/frame.bin after/frame.bin
 ./build/core/po_capture_doctor input.wav
 ./build/core/po_capture_doctor --json input.wav
+./build/core/po_capture_doctor --scan input.wav
 ./build/core/po_transfer_verify --family po33 decoded-po33/frame.bin readback.wav
 ./build/core/po33_pool_manifest decoded-po33/frame.bin
 ./build/core/po35_transfer_manifest decoded-po35/frame.bin
@@ -129,13 +130,16 @@ including completion; when the receiver returns no wire span, the family
 parsers are explicitly `not-run`. Text is the default; `--json` emits the same
 ordered candidate results as JSON.
 
-The command writes no decoded frame and always reports `selection=none`. It
-does not scan or stitch transfers, repair bytes, infer a model family, or
-choose between candidates. `transport=not-recovered` means only that the
-hosted receiver did not return a wire span; it does not assign a waveform
-failure cause. A readable capture produces a diagnostic even if no candidate
-completes; an unreadable or unsupported WAV returns status 1 after its short
-diagnostic.
+By default the doctor inspects one raw span per order. Use `--scan` to list all
+preamble matches in capture order within each channel order, including failed
+attempts before a successful retry. Combine it with `--json` for the same
+candidate array with one entry per match. A channel order with no preamble
+still contributes one `not-recovered` entry. Each span runs to the end of
+the capture, so trailing bytes can include later attempts.
+
+The doctor never selects a frame, combines attempts, or writes a backup.
+A readable recording with no recovered transfer is a successful diagnostic.
+Unreadable inputs and processing failures return status 1.
 
 ### Transfer Readback Verification
 

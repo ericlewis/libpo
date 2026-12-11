@@ -166,6 +166,8 @@ void po_capture_scan_destroy(po_capture_scan_t *scan) {
 int po_capture_scan_init(po_capture_scan_t *scan, const po_capture_t *capture,
                          po_stereo_channel_order_t order) {
   po_stereo_workspace_t work = {0};
+  if (!scan)
+    return 0;
   *scan = (po_capture_scan_t){0};
   if (!capture || !capture->samples || !capture->frames ||
       po_stereo_decode_requirements(capture->frames, capture->rate, &work.scalar_count,
@@ -216,7 +218,8 @@ static int po_capture_decode_impl(const po_capture_t *capture, po_stereo_channel
     return 0;
   *out_wire = NULL;
   *out_length = 0;
-  if (!po_capture_scan_init(&scan, capture, order))
+  if ((family && *family != PO_FRAME_FAMILY_PO33 && *family != PO_FRAME_FAMILY_PO35) ||
+      !po_capture_scan_init(&scan, capture, order))
     return 0;
   *out_length = family ? po_capture_scan_family(&scan, *family) : po_capture_scan_raw(&scan);
   if (*out_length) {
