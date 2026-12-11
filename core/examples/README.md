@@ -103,8 +103,9 @@ with a fresh directory.
 ### Stereo Capture Input
 
 The PO-33 and PO-35 decoders accept stereo WAV files containing PCM16, PCM24,
-PCM32 or IEEE float32 audio at 32–192 kHz. They load the complete capture into
-memory. Preserve the two data channels; mixing them to mono loses information.
+PCM32 or IEEE float32 audio at 32–192 kHz. Record at least half a second of
+audio and keep both channels. Mixing them to mono loses transfer data. The
+decoders load the complete recording into memory.
 
 Choose a new output directory for each decode and a new output filename for
 each encode; the tools will not overwrite existing outputs. The decoder checks
@@ -232,11 +233,10 @@ tested scope and remaining uncertainties.
 
 ## Extensible WAV channel order
 
-The hosted PCM readers return the original interleaved channel sequence.
-WAVE_FORMAT_EXTENSIBLE speaker masks do not reorder, downmix or route those
-samples. A two-channel backup still needs its two actual modem lanes; a
-speaker label cannot reconstruct one after a mono mix. Use the capture
-doctor/channel-order options to investigate lane order explicitly.
+The shared PO-33 and PO-35 WAV reader preserves the original interleaved
+channel order. WAVE_FORMAT_EXTENSIBLE speaker masks do not reorder, downmix
+or route those samples. Use `po_capture_doctor` to check both channel orders.
+The PO-32 decoder averages its input channels to mono.
 
 The regression cases cover mono/stereo PCM16/24/32, 24 valid bits in a
 32-bit container and float32 with unspecified, front, rear/side and
