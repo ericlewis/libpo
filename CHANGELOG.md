@@ -6,6 +6,29 @@ The format is based on Keep a Changelog, and the project follows Semantic Versio
 
 ## [Unreleased]
 
+### Added
+- `po_capture_doctor --scan` lists all stereo transfer attempts, including
+  incomplete attempts before a successful retry.
+- The PO-33 manifest and encoder warn when a sample packet spans a 4,096-byte
+  allocation boundary. They preserve the original packet layout.
+
+### Fixed
+- PO-32 one-shot decoding discards packets from interrupted attempts when a
+  new transfer starts. Very slow pitch decay now interpolates correctly at
+  the lookup table endpoint.
+- PO-32 capture exports report long pattern chains and fail on incomplete
+  writes. Use a new output directory for every run. Existing directories
+  are now rejected to prevent accidental overwrites.
+- Empty PO-35 speech slots can be exported even with a zero frame rate.
+- Stereo transfer WAVs use binary file descriptors on Windows.
+
+### Performance
+- Stereo diagnosis, readback verification and PO-35 channel retries share
+  timing recovery. The doctor reads the WAV once.
+- PO-33 quantization selects companding segments directly. PO-35 analysis
+  reuses overlapping windows and processes independent pitch lags together.
+  PO-32 synthesis reads the distortion control once per render block.
+
 ## [2.1.0] - 2026-11-21
 
 ### Added
